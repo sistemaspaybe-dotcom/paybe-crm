@@ -222,6 +222,11 @@ async function mandarAuto(casoId, texto, que) {
   if (!await autoActivado()) return false;
   if (await one(`select 1 from actividad where caso_id=$1 and quien='IA' and texto like 'La IA le mandó sola%'
       and creada > (select max(creado) from mensajes where caso_id=$1 and entrante)`, [casoId])) return false;
+  // si alguien del equipo le escribió a mano en las últimas 12 h, la charla la lleva el equipo: el bot no manda nada solo
+  if (await one(`select 1 from mensajes where caso_id=$1 and not entrante and auto is null and creado > now() - interval '12 hours'`, [casoId])) {
+    await anotar(casoId, `No se mandó solo ${que}: el equipo está hablando con el cliente. Quedó el borrador por si lo querés usar.`);
+    return false;
+  }
   const ult = await one('select entrante, creado from mensajes where caso_id=$1 order by creado desc limit 1', [casoId]);
   if (!ult || !ult.entrante || Date.now() - new Date(ult.creado) > 23 * 3600e3) return false;
   const canales = require('./canales');
