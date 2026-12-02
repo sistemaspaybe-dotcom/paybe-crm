@@ -247,7 +247,7 @@ async function respuestaPropuesta(c, hilo) {
   const ks = await q(`select k.*, d.nombre destino from cotizaciones k left join destinos d on d.id=k.destino_id where k.caso_id=$1 and k.estado='mandada' order by k.enviada_en`, [c.id]);
   if (!ks.length) return;
   const nombreK = k => `${k.destino || k.viaje || 'el viaje'}${ks.filter(x => x.destino_id === k.destino_id).length > 1 ? ' v' + k.version : ''}`;
-  const paso = c.prop_paso, kPaso = ks.find(k => k.id === c.prop_cot);
+  let paso = c.prop_paso; const kPaso = ks.find(k => k.id === c.prop_cot);
   const contexto = paso === 'confirma_si' ? `Le preguntamos si confirma avanzar con [${c.prop_cot}] ${kPaso ? nombreK(kPaso) : ''}. "confirma" es su respuesta a eso.`
     : paso === 'cual' ? 'Dijo que sí y le preguntamos con cuál propuesta avanza. "cotizacion" es la que eligió.'
     : paso === 'confirma_ajustes' ? `Le resumimos los cambios que pidió y le preguntamos si está bien así:\n${c.prop_ajustes}\n"confirma" es true si dijo que sí y no cambia nada más; false si corrige o suma cambios (ponelos en "ajustes": la lista COMPLETA, con los de antes que sigan valiendo).`
@@ -263,7 +263,8 @@ Devolvé SOLO un JSON:
  "ajustes": [cada cambio que pide, corto y claro, escrito para mostrárselo a él, ej. "Sin la visa de Indonesia, porque ya la tenés"],
  "motivo": por qué no le interesa, en sus palabras y corto, o null,
  "remontable": true si lo que no le cerró se puede resolver cambiando la propuesta (le pareció caro, otras fechas, otro hotel, menos días, otro destino); false si no (no tiene plata, ya compró en otro lado, no viaja más, problema personal); null si no dijo,
- "motivo_tipo": uno de ${JSON.stringify(MOTIVOS)} o null}
+ "motivo_tipo": uno de ${JSON.stringify(MOTIVOS)} o null,
+ "descarta": [los números entre corchetes de las propuestas que dice que NO quiere (ej. "Indonesia de baja, solo Tailandia" → la de Indonesia); vacío si no descarta ninguna]}
 <conversacion>
 ${hilo.slice(-6000)}
 </conversacion>`, 2000);
@@ -287,8 +288,26 @@ ${hilo.slice(-6000)}
     await anotar(c.id, `2.3 · Dice que sí: se le confirma con cuál viaje (${nombreK(k)}).`);
     await decir(reglas.completar(M.prop_confirma_si, { nombre, viaje: nombreK(k), precio: dinero(k.precio_pp, k.moneda) }), 'prop_confirma_si', 'la confirmación del viaje', { prop_paso: 'confirma_si', prop_cot: k.id });
   };
-  const k = kDe(d.cotizacion) || (paso && kPaso) || (ks.length === 1 ? ks[0] : null);
   const ajustes = lista(d.ajustes);
+  // descarta algunas opciones y sigue con otras: esas quedan como "No le interesa" (con el motivo), no se borran
+  const fuera = (Array.isArray(d.descarta) ? d.descarta : []).map(kDe).filter(Boolean);
+  if (fuera.length && fuera.length < ks.length) {
+    const motivo = txt(d.motivo) || 'Eligió seguir con otra opción';
+    for (const x of fuera) {
+      await q(`update destinos set estado='descartado', motivo=$2 where id=$1`, [x.destino_id, motivo]);
+      await q(`update cotizaciones set estado='no_eligio' where id=$1`, [x.id]);
+    }
+    const siguen = ks.filter(x => !fuera.includes(x));
+    await anotar(c.id, `2.7 · No le interesa ${fuera.map(nombreK).join(' ni ')} (${motivo}): queda registrado como "No le interesa". Sigue con ${siguen.map(nombreK).join(' y ')}.`);
+    ks.splice(0, ks.length, ...siguen);
+    if (c.prop_cot && fuera.some(x => x.id === c.prop_cot)) { await q(`update casos set prop_paso=null, prop_cot=null, prop_ajustes=null where id=$1`, [c.id]); c.prop_paso = null; paso = null; }
+    if (!['acepta', 'ajustes'].includes(d.tipo) || (d.tipo === 'acepta' && !siguen.some(x => x.id === Number(d.cotizacion)) && siguen.length > 1)) {
+      return decir(reglas.completar(M.prop_sigue, { nombre, descartados: fuera.map(nombreK).join(' y '), siguen: siguen.map(nombreK).join(' y ') }), 'prop_sigue', 'la respuesta', { prop_paso: null });
+    }
+    if (d.tipo === 'acepta') return confirmarSi(siguen.find(x => x.id === Number(d.cotizacion)) || siguen[0]);
+  }
+  const pasoAhora = c.prop_paso;
+  const k = kDe(d.cotizacion) || (pasoAhora && kPaso) || (ks.length === 1 ? ks[0] : null);
 
   // respuestas a lo que le preguntamos
   if (paso === 'confirma_si' && kPaso && d.confirma === true && d.tipo !== 'ajustes') {
