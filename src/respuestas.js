@@ -42,7 +42,9 @@ async function reabrir(casoId, cotId, quien, { recotizar = false, nota = null, d
   // los ajustes cambian los lugares (ej. solo Tailandia): el destino toma el nombre nuevo; la v anterior queda con el viejo
   if (destino && destino !== d?.nombre) {
     await log(casoId, quien, `El destino cambia: ${d.nombre} → ${destino}.`);
-    d = await one('update destinos set nombre=$2 where id=$1 returning *', [d.id, destino]);
+    const viejas = Array.isArray(d.ciudades) ? d.ciudades : [];
+    const ciudades = destino.split(/\s*\+\s*/).filter(Boolean).map(n => viejas.find(x => String(x.nombre).toLowerCase() === n.toLowerCase()) || { nombre: n, dias: null });
+    d = await one('update destinos set nombre=$2, ciudades=$3 where id=$1 returning *', [d.id, destino, JSON.stringify(ciudades)]);
     const ns = await q(`select nombre from destinos where caso_id=$1 and estado not in ('descartado','no_eligio') order by id`, [casoId]);
     await q('update casos set destino=$2 where id=$1', [casoId, ns.map(x => x.nombre).join(' / ')]);
   }
