@@ -134,7 +134,12 @@ function recibir(req, res) {
     const m = ev.message;
     if (!m || m.is_deleted || !m.mid || ev.sender?.id === ev.recipient?.id) continue;
     const eco = !!m.is_echo, ts = Number(ev.timestamp) || Date.now();
-    enCola(() => registrar({ igsid: eco ? ev.recipient?.id : ev.sender?.id, mid: m.mid, entrante: !eco, texto: textoDe(m), cuando: new Date(ts < 1e12 ? ts * 1000 : ts) }));
+    enCola(async () => {
+      await registrar({ igsid: eco ? ev.recipient?.id : ev.sender?.id, mid: m.mid, entrante: !eco, texto: textoDe(m), cuando: new Date(ts < 1e12 ? ts * 1000 : ts) });
+      const a = !eco && (m.attachments || []).find(x => ['image', 'file'].includes(x.type) && x.payload?.url);
+      if (a) require('./documentos').recibido({ mid: m.mid, mime: a.type === 'image' ? 'image/jpeg' : 'application/pdf',
+        bajar: () => fetch(a.payload.url).then(async r => { if (!r.ok) return null; const t = r.headers.get('content-type'); const b = Buffer.from(await r.arrayBuffer()); b.mime = t; return b; }) });
+    });
   }
   guardar('ig_ultimo_aviso', new Date().toISOString()).catch(() => {});
 }

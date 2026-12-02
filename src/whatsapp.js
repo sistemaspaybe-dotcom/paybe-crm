@@ -107,7 +107,12 @@ async function recibir(req, res) {
   guardar('wa_ultimo_aviso', new Date().toISOString()).catch(() => {});
   if (ev.type === 'whatsapp.inbound_message.received' && ev.whatsappInboundMessage) {
     const m = ev.whatsappInboundMessage;
-    enCola(() => registrar({ tel: m.from, nombre: m.customerProfile?.name, mid: m.wamid || m.id, entrante: true, texto: textoDe(m), cuando: new Date(m.sendTime || ev.createTime || Date.now()) }));
+    enCola(async () => {
+      await registrar({ tel: m.from, nombre: m.customerProfile?.name, mid: m.wamid || m.id, entrante: true, texto: textoDe(m), cuando: new Date(m.sendTime || ev.createTime || Date.now()) });
+      const media = ['image', 'document'].includes(m.type) && m[m.type];
+      if (media?.link) require('./documentos').recibido({ mid: m.wamid || m.id, mime: media.mime_type, nombre: media.filename,
+        bajar: () => fetch(media.link, { headers: { 'X-API-Key': KEY() } }).then(r => r.ok ? r.arrayBuffer() : null).then(b => b && Buffer.from(b)) });
+    });
   } else if (ev.type === 'whatsapp.smb.message.echoes' && ev.whatsappMessage) { // Sol contestó desde el celular
     const m = ev.whatsappMessage;
     enCola(() => registrar({ tel: m.to, mid: m.wamid || m.id, entrante: false, texto: textoDe(m), cuando: new Date(m.sendTime || m.createTime || ev.createTime || Date.now()) }));

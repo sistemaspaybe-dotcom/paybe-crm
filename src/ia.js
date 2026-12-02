@@ -337,4 +337,4 @@ ${(await q('select texto from chats where caso_id=$1 order by creado', [casoId])
   await anotar(casoId, 'La IA leyó las notas de la visita y armó el WhatsApp con lo que hablaron' + (faltan.length ? ' y lo que falta.' : '.'));
 }
 
-module.exports = { visita, mandarAuto, clasificar, hayIA, programar, analizar, ponerSemaforo, revisarRecordatorios, revisarSeguimientos, enCola };
+module.exports = { preguntarIA, visita, mandarAuto, clasificar, hayIA, programar, analizar, ponerSemaforo, revisarRecordatorios, revisarSeguimientos, enCola };
