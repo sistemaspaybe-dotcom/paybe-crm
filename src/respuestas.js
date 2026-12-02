@@ -39,14 +39,22 @@ async function reabrir(casoId, cotId, quien, { recotizar = false, nota = null, d
   const k = await one('select * from cotizaciones where id=$1 and caso_id=$2', [cotId, casoId]);
   if (!c || !k) return null;
   let d = await one('select * from destinos where id=$1', [k.destino_id]);
-  // los ajustes cambian los lugares (ej. solo Tailandia): el destino toma el nombre nuevo; la v anterior queda con el viejo
+  // los ajustes cambian los lugares (ej. de "Tailandia + Filipinas" a "solo Tailandia"): es otra opción.
+  // La de antes queda tal cual (con su cotización, para reusarla) como "No le interesa", y se abre un destino nuevo para cotizar
   if (destino && destino !== d?.nombre) {
-    await log(casoId, quien, `El destino cambia: ${d.nombre} → ${destino}.`);
     const viejas = Array.isArray(d.ciudades) ? d.ciudades : [];
     const ciudades = destino.split(/\s*\+\s*/).filter(Boolean).map(n => viejas.find(x => String(x.nombre).toLowerCase() === n.toLowerCase()) || { nombre: n, dias: null });
-    d = await one('update destinos set nombre=$2, ciudades=$3 where id=$1 returning *', [d.id, destino, JSON.stringify(ciudades)]);
+    const nd = await one(`insert into destinos(caso_id,nombre,ciudades,desde,hasta,salida,fechas,dias,fechas_tipo,mes,detalle,presupuesto_usd,presupuesto,preferencia,visa_necesita,visa_tiene,semaforo,estado)
+      select caso_id,$2,$3,desde,hasta,salida,fechas,dias,fechas_tipo,mes,detalle,presupuesto_usd,presupuesto,preferencia,visa_necesita,visa_tiene,semaforo,'semaforo' from destinos where id=$1 returning *`, [d.id, destino, JSON.stringify(ciudades)]);
+    await q(`update destinos set estado='descartado', baja_motivo=$2 where id=$1`, [d.id, 'Cambió a ' + destino]);
+    await q(`update cotizaciones set estado='no_eligio' where id=$1 and estado='mandada'`, [k.id]);
+    await q(`insert into cotizaciones(caso_id,destino_id,viaje,viaja,cuantos,version,estado,items,sena_pct,no_incluye,valida_hasta,base_id,inicio,quien,mandada,moneda)
+      values($1,$2,$3,$4,$5,1,'borrador',$6,$7,$8,null,$9,now(),$10,null,$11)`, [c.id, nd.id, destino, k.viaja, k.cuantos, JSON.stringify(k.items || []), k.sena_pct, k.no_incluye, k.id, quien, k.moneda || 'USD']);
     const ns = await q(`select nombre from destinos where caso_id=$1 and estado not in ('descartado','no_eligio') order by id`, [casoId]);
-    await q('update casos set destino=$2 where id=$1', [casoId, ns.map(x => x.nombre).join(' / ')]);
+    await q(`update casos set etapa='para_cotizar', destino=$2, cotizando_por=null, cotizando_desde=null, prop_paso=null, prop_destino=null, actualizado=now() where id=$1`, [casoId, ns.map(x => x.nombre).join(' / ')]);
+    await log(casoId, quien, `Cambió a ${destino}: se abre como destino nuevo para cotizar (arranca con los ítems de ${d.nombre} v${k.version}). ${d.nombre} queda guardado como "No le interesa", con su cotización.${nota ? '\nAjustes: ' + nota : ''}`);
+    await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [casoId, `Cotizar ${destino} (antes ${d.nombre})${nota ? ': ' + nota : ''}`.slice(0, 500)]);
+    return { d: nd, ver: 1 };
   }
   const ver = (await one('select coalesce(max(version),0)+1 v from cotizaciones where destino_id=$1', [k.destino_id])).v;
   await q(`insert into cotizaciones(caso_id,destino_id,viaje,viaja,cuantos,version,estado,items,sena_pct,no_incluye,valida_hasta,base_id,inicio,quien,mandada,moneda)

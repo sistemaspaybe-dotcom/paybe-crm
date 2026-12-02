@@ -296,7 +296,7 @@ ${hilo.slice(-6000)}
   if (fuera.length && fuera.length < ks.length) {
     const motivo = txt(d.motivo) || 'Eligió seguir con otra opción';
     for (const x of fuera) {
-      await q(`update destinos set estado='descartado', motivo=$2 where id=$1`, [x.destino_id, motivo]);
+      await q(`update destinos set estado='descartado', baja_motivo=$2 where id=$1`, [x.destino_id, motivo]);
       await q(`update cotizaciones set estado='no_eligio' where id=$1`, [x.id]);
     }
     const siguen = ks.filter(x => !fuera.includes(x));
