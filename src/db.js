@@ -233,6 +233,11 @@ async function migrar() {
   await q("insert into ajustes(clave,valor) values('migracion_etapas_v4', now()::text)");
 }
 async function limpiezas() {
+  // Tronador: que el próximo "sí" reciba el repaso completo (el corto salió antes del cambio)
+  if (!await one("select 1 from ajustes where clave='repaso_tronador_0212'")) try {
+    await q(`update casos set prop_paso=null, prop_cot=null where id=72 and fase='lead' and prop_paso='confirma_si'`);
+    await q("insert into ajustes(clave,valor) values('repaso_tronador_0212','1')");
+  } catch (e) { console.error('repaso Tronador:', e.message); }
   // Tronador v2 de Tailandia: el cambio que pidió es sacar la asistencia (el de Filipinas era el de la v1)
   if (!await one("select 1 from ajustes where clave='v2_tronador_0212'")) try {
     await q(`update cotizaciones set cambio='Sacar la asistencia al viajero' where caso_id=72 and destino_id=31 and version=2`);
