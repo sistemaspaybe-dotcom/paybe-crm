@@ -198,7 +198,7 @@ module.exports = (app, { wrap, page }) => {
       <section class="col"><h2>🧳 Próximas salidas</h2>${salidas.map(itSal).join('') || '<div class="vacio">Nadie sale en los próximos 30 días.</div>'}</section></div>`;
 
     const fechaAnio = new Date().toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'America/Argentina/Buenos_Aires' }).replace(',', '');
-    page(req, res, 'Inicio', `${CSS}<div class="hola2"><h1>${quien ? 'Hola, ' + esc(quien) : 'Hola'}</h1><span>${fechaAnio.charAt(0).toUpperCase() + fechaAnio.slice(1)}</span></div><p class="res">${resumen}</p>
+    page(req, res, 'Inicio', `${CSS}<div class="hola2"><h1>${quien ? 'Hola, ' + esc(quien) : 'Hola'}</h1><span>${fechaAnio.charAt(0).toUpperCase() + fechaAnio.slice(1)}</span></div><p class="res">${resumen}</p>${await require('./viaje').bloqueInicio()}
       ${anillos}${cols}${abajo}`, '/');
   }));
   // pasar un recordatorio a mañana

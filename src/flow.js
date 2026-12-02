@@ -3,7 +3,7 @@
 const FASES = {
   lead: { nombre: 'Lead', etapas: { nuevo: 'Nuevo', preguntando: 'Preguntando', aguardando: 'Aguardando datos', para_cotizar: 'Para cotizar', cotizando: 'Cotizando', esperando: 'Esperando respuesta', recotizar: 'Recotizar' } },
   oportunidad: { nombre: 'Oportunidad', etapas: { le_intereso: 'Le interesó', falta_sena: 'Falta la seña', sena_pagada: 'Seña pagada' } },
-  venta: { nombre: 'Venta', etapas: { pedir_docs: 'Pedir documentación', docs: 'Junta de documentos', reservando: 'Reservando', saldo: 'Saldo', previaje: 'Pre-viaje', viaja: 'Viajando', fin: 'Volvieron' } },
+  venta: { nombre: 'Venta', etapas: { pedir_docs: 'Pedir documentación', docs: 'Junta de documentos', reservando: 'Reservando', saldo: 'Saldo', previaje: 'Pre-viaje', checkin_ida: 'Check-in ida', viaja: 'Viajando', checkin_vuelta: 'Check-in vuelta', fin: 'Volvieron' } },
   baja: { nombre: 'Perdido', etapas: { baja: 'Perdido' } },
 };
 // acciones de un toque: clave -> { desde, a:[fase,etapa], label, log, pago?, aviso? }
@@ -15,8 +15,8 @@ const ACCIONES = {
   docs_ok: { desde: 'venta.docs', a: ['venta', 'reservando'], label: 'Están todos los documentos → Reservando', log: 'Documentación completa. Pasa a Reservando.' },
   reservado: { desde: 'venta.reservando', a: ['venta', 'saldo'], label: 'Ya reservé todo → Saldo', log: 'Todo reservado. Pasa a Saldo.', aviso: [5, 'Recordar el saldo'] },
   saldo: { desde: 'venta.saldo', a: ['venta', 'previaje'], label: 'Llegó el saldo', log: 'Llegó el saldo. Pasa a Pre-viaje.', pago: 'Saldo' },
-  salio: { desde: 'venta.previaje', a: ['venta', 'viaja'], label: 'Salieron de viaje', log: 'Están viajando.' },
-  volvio: { desde: 'venta.viaja', a: ['venta', 'fin'], label: 'Volvieron', log: 'Volvieron. Mandar la encuesta.', aviso: [1, 'Mandar la encuesta y pedir la reseña'] },
+  salio: { desde: ['venta.previaje', 'venta.checkin_ida'], a: ['venta', 'viaja'], label: 'Salieron de viaje', log: 'Están viajando.' },
+  volvio: { desde: ['venta.viaja', 'venta.checkin_vuelta'], a: ['venta', 'fin'], label: 'Volvieron', log: 'Volvieron. A los 3 días queda armada la encuesta.' },
 };
 // formas de pago (24/11). Transferencia y depósito piden el comprobante
 const MEDIOS = ['Transferencia', 'Depósito', 'Efectivo en la agencia'];
@@ -26,5 +26,5 @@ const MOTIVOS = ['Precio', 'Fechas', 'No contestó más', 'Lo compró en otro la
 // estados de cada destino adentro de la consulta
 const ESTADOS_DESTINO = { pendiente: 'Faltan datos', semaforo: 'Para decidir', cotizando: 'Cotizando', cotizado: 'Cotizado', eligio: 'Eligió ✓', no_eligio: 'No eligió', descartado: 'Descartado' };
 const key = c => `${c.fase}.${c.etapa}`;
-const accionesPara = c => Object.entries(ACCIONES).filter(([, a]) => a.desde === key(c)).map(([k, a]) => ({ k, ...a }));
+const accionesPara = c => Object.entries(ACCIONES).filter(([, a]) => [].concat(a.desde).includes(key(c))).map(([k, a]) => ({ k, ...a }));
 module.exports = { FASES, ACCIONES, BAJAS, MOTIVOS, ESTADOS_DESTINO, MEDIOS, PIDE_COMPROBANTE, accionesPara };

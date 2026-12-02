@@ -118,6 +118,14 @@ alter table casos add column if not exists ocasion text;
 alter table casos add column if not exists categoria text;
 alter table casos add column if not exists atendio text;
 alter table casos add column if not exists datos_sena_en timestamptz;
+create table if not exists vuelos (id serial primary key, caso_id int references casos(id) on delete cascade, tramo text default 'ida', aerolinea text, numero text, localizador text, sale timestamptz, horas int default 48, apellidos text, token text unique, aviso_en timestamptz, hecho_en timestamptz, hecho_por text, creado timestamptz default now());
+alter table documentos add column if not exists vuelo_id int;
+alter table casos add column if not exists nps int;
+alter table casos add column if not exists nps_comentario text;
+alter table casos add column if not exists nps_en timestamptz;
+alter table casos add column if not exists encuesta_token text;
+alter table casos add column if not exists visa text; -- no_necesita | tiene | tramitamos
+alter table casos add column if not exists visa_pide boolean; -- la IA ve que el destino pide visa
 alter table casos add column if not exists sena_seguimiento_en timestamptz;
 alter table cotizaciones add column if not exists moneda text default 'USD';
 alter table cotizaciones alter column sena_pct set default 50;
