@@ -134,6 +134,9 @@ alter table casos add column if not exists prop_paso text; -- respuesta a la pro
 alter table casos add column if not exists prop_cot int; -- la cotización de la que se está hablando
 alter table casos add column if not exists prop_ajustes text; -- los ajustes que pidió, en una lista
 alter table casos add column if not exists prop_vueltas int;
+alter table documentos add column if not exists legible boolean; -- la IA dice si se lee bien
+alter table casos add column if not exists docs_pedidos_en timestamptz;
+alter table casos add column if not exists docs_ok_en timestamptz;
 alter table casos add column if not exists prop_accion text; -- lo mismo que prop_ajustes, pero como tarea para el equipo
 alter table cotizaciones add column if not exists cambio text; -- qué cambio pidió el cliente para esta versión (corto)
 alter table casos add column if not exists prop_destino text; -- si los ajustes cambian el destino (ej. solo Tailandia), el nombre nuevo

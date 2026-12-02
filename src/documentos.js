@@ -59,7 +59,8 @@ async function leer(docId) {
       if (persona.origen === 'Pasajero' && norm(persona.nombre) !== n) await q('update personas set nombre=$1 where id=$2', [nombre, persona.id]); // como figura en el documento
     }
   }
-  await q('update documentos set tipo=$1, persona_id=$2, vence=$3 where id=$4', [tipo, persona?.id || null, fechaOk(r?.vencimiento), d.id]);
+  await q('update documentos set tipo=$1, persona_id=$2, vence=$3, legible=$5 where id=$4', [tipo, persona?.id || null, fechaOk(r?.vencimiento), d.id, r?.legible === false ? false : true]);
+  if (persona && ['Pasaporte', 'DNI'].includes(tipo)) require('./respuestas').revisarDocs(d.caso_id); // ¿ya mandó la de todos?
   if (tipo === 'Comprobante' && !await require('./respuestas').comprobanteSena(d.caso_id, { monto: montoDe(r?.monto), moneda: r?.moneda }))
     await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [d.caso_id, 'Llegó un comprobante de pago por el chat: revisalo y cargá el pago']);
   const datos = [r?.numero && 'n° ' + r.numero, fechaOk(r?.nacimiento) && 'nació ' + r.nacimiento, fechaOk(r?.vencimiento) && 'vence ' + r.vencimiento, r?.pais_visa && 'visa de ' + r.pais_visa].filter(Boolean).join(', ');

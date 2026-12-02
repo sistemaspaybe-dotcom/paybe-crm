@@ -106,7 +106,57 @@ async function senaRecibida(casoId, quien) {
   const k = await one(`select d.nombre from cotizaciones k left join destinos d on d.id=k.destino_id where k.caso_id=$1 and k.estado='aceptada' order by k.id desc limit 1`, [casoId]);
   const texto = reglas.completar((await reglas.mensajes()).sena_recibida, { nombre: reglas.primerNombre(c.nombre), destino: k?.nombre || c.destino || 'el viaje', saldo_hasta: reglas.saldoHasta(c.sale) });
   await salirSolo(casoId, texto, 'sena_recibida', 'el "recibimos tu seña"', null);
+  await pedirDocs(casoId);
 }
+const viajan = c => (Number(c.adultos) || 0) + (Number(c.menores) || 0) || String(c.cuantos || '').match(/\d+/g)?.reduce((a, x) => a + Number(x), 0) || 1;
+// 4.1 · con la seña: pasa a Cliente y se le pide la documentación de todos los que viajan (el titular y los acompañantes)
+async function pedirDocs(casoId) {
+  const reglas = require('./reglas');
+  const c = await one('select c.*, p.nombre, p.whatsapp from casos c join personas p on p.id=c.persona_id where c.id=$1', [casoId]);
+  if (!c || c.docs_pedidos_en) return;
+  const ds = await q(`select * from destinos where caso_id=$1 and estado not in ('descartado','no_eligio')`, [casoId]);
+  const telefono = !c.whatsapp ? '\n• Un teléfono de contacto' : '';
+  const vt = ds.filter(d => d.visa_necesita).map(d => d.visa_tiene);
+  const visa = vt.includes('tiene') || c.visa === 'tiene' ? '\n• La visa de cada pasajero (nos contaron que ya la tienen)' : vt.includes('tramitamos') || c.visa === 'tramitamos' ? '\n• Para la visa, que la tramitamos nosotros, con el pasaporte alcanza: si necesitamos algo más te avisamos' : '';
+  const n = viajan(c);
+  const texto = reglas.completar((await reglas.mensajes()).pedir_docs, { nombre: reglas.primerNombre(c.nombre), destino: ds.find(d => d.estado === 'eligio')?.nombre || c.destino || 'tu viaje', telefono, visa })
+    + (n > 1 ? `\n\nSon ${n} pasajeros: necesitamos la de cada uno (vos y ${n === 2 ? 'tu acompañante' : `tus ${n - 1} acompañantes`}).` : '');
+  await q(`update casos set fase='venta', etapa='docs', docs_pedidos_en=now(), actualizado=now() where id=$1`, [casoId]);
+  await log(casoId, 'CRM', `4.1 · Pasa a Cliente: se le pide la documentación de los ${n} pasajero${n > 1 ? 's' : ''}. Cuando llegue cada documento, la IA lo lee y arma el pasajero.`);
+  await salirSolo(casoId, texto, 'pedir_docs', 'el pedido de documentación', 'Pedirle la documentación de los pasajeros');
+}
+// después de cada documento (espera un poco por si manda varios juntos): ¿mandó todo?
+const revisando = new Map();
+function revisarDocs(casoId) {
+  clearTimeout(revisando.get(casoId));
+  revisando.set(casoId, setTimeout(() => { revisando.delete(casoId); chequearDocs(casoId).catch(e => console.error('Docs:', e.message)); }, Number(process.env.DOCS_ESPERA_MS) || 90e3));
+}
+async function chequearDocs(casoId) {
+  const reglas = require('./reglas');
+  const c = await one('select c.*, p.nombre from casos c join personas p on p.id=c.persona_id where c.id=$1', [casoId]);
+  if (!c || c.fase !== 'venta' || c.etapa !== 'docs' || c.docs_ok_en) return;
+  const n = viajan(c);
+  const docs = await q(`select d.persona_id, d.legible, p.nombre from documentos d join personas p on p.id=d.persona_id where d.caso_id=$1 and d.tipo in ('Pasaporte','DNI')`, [casoId]);
+  const ok = [...new Map(docs.filter(d => d.legible !== false).map(d => [d.persona_id, d])).values()];
+  const malos = [...new Set(docs.filter(d => d.legible === false && !ok.some(o => o.persona_id === d.persona_id)).map(d => d.nombre))];
+  const nombre = reglas.primerNombre(c.nombre), lista = a => a.length > 1 ? a.slice(0, -1).join(', ') + ' y ' + a[a.length - 1] : a.join(''), quien = lista(ok.map(d => reglas.primerNombre(d.nombre)));
+  if (ok.length >= n && !malos.length) {
+    await q(`update casos set docs_ok_en=now(), etapa='reservando', actualizado=now() where id=$1`, [casoId]);
+    await log(casoId, 'CRM', `4.2 · Llegó la documentación de los ${n} pasajeros (${quien}). Pasa a Reservando.`);
+    await q(`update avisos set hecho=true where caso_id=$1 and not hecho and texto ilike '%documentaci%'`, [casoId]);
+    await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [casoId, `Ya está toda la documentación (${n} pasajeros): revisala en Pasajeros y reservá`]);
+    await salirSolo(casoId, `¡Gracias, ${nombre}! 🙌 Ya tenemos la documentación de ${n > 1 ? `los ${n}` : 'todo'}. Arrancamos con las reservas y te vamos contando.`, 'docs_ok', 'el aviso de que llegó toda la documentación', null);
+    return;
+  }
+  const faltan = Math.max(n - ok.length, 0);
+  const partes = [];
+  if (ok.length) partes.push(`Recibimos la de ${quien} ✅`);
+  if (malos.length) partes.push(`La de ${lista(malos.map(x => reglas.primerNombre(x)))} no se lee bien: ¿nos mandás una foto más clara, con buena luz y sin reflejos?`);
+  if (faltan) partes.push(`Nos falta${faltan > 1 ? 'n' : ''} ${faltan > 1 ? `las de ${faltan} pasajeros más` : 'la de 1 pasajero más'}.`);
+  await log(casoId, 'CRM', `Documentación: ${ok.length} de ${n} pasajeros${malos.length ? `, no se lee la de ${malos.join(', ')}` : ''}.`);
+  await salirSolo(casoId, `¡Gracias, ${nombre}! ${partes.join(' ')}`, 'docs_faltan', 'lo que falta de la documentación', null);
+}
+
 // el cliente mandó el comprobante por el chat estando en Falta la seña: se carga solo como seña y sigue el flujo
 async function comprobanteSena(casoId, { monto = null, moneda = null } = {}) {
   const c = await one('select * from casos where id=$1', [casoId]);
@@ -122,4 +172,4 @@ async function comprobanteSena(casoId, { monto = null, moneda = null } = {}) {
   return true;
 }
 
-module.exports = { convertir, reabrir, perder, salirSolo, senaRecibida, comprobanteSena };
+module.exports = { convertir, reabrir, perder, salirSolo, senaRecibida, comprobanteSena, pedirDocs, revisarDocs, chequearDocs };
