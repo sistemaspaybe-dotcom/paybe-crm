@@ -264,6 +264,7 @@ Devolvé SOLO un JSON:
  "motivo": por qué no le interesa, en sus palabras y corto, o null,
  "remontable": true si lo que no le cerró se puede resolver cambiando la propuesta (le pareció caro, otras fechas, otro hotel, menos días, otro destino); false si no (no tiene plata, ya compró en otro lado, no viaja más, problema personal); null si no dijo,
  "motivo_tipo": uno de ${JSON.stringify(MOTIVOS)} o null,
+ "destino_nuevo": si los ajustes cambian los lugares de esa propuesta, el nombre corto del viaje como queda (ej. de "Tailandia + Filipinas" a "solo Tailandia" → "Tailandia"; suma Vietnam → "Tailandia + Filipinas + Vietnam"); null si no cambian los lugares,
  "descarta": [los números entre corchetes de las propuestas que dice que NO quiere (ej. "Indonesia de baja, solo Tailandia" → la de Indonesia); vacío si no descarta ninguna]}
 <conversacion>
 ${hilo.slice(-6000)}
@@ -282,7 +283,8 @@ ${hilo.slice(-6000)}
     if (vueltas > 2) { await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [c.id, 'Sigue cambiando los ajustes de la propuesta: seguir a mano']); await anotar(c.id, 'Sigue corrigiendo los ajustes: queda para seguirlo a mano.'); return; }
     const txtAj = ajustes.map(a => '• ' + a).join('\n');
     await anotar(c.id, `2.5 · Pide cambios en ${nombreK(k)}: se le resumen para que confirme.\n${txtAj}`);
-    await decir(reglas.completar(M.prop_ajustes, { nombre, viaje: nombreK(k), ajustes: txtAj }), 'prop_ajustes', 'el resumen de los ajustes', { prop_paso: 'confirma_ajustes', prop_cot: k.id, prop_ajustes: txtAj, prop_vueltas: vueltas });
+    const nuevo = txt(d.destino_nuevo); const dn = nuevo && norm(nuevo) !== norm(k.destino) ? nuevo.slice(0, 80) : (paso === 'confirma_ajustes' ? c.prop_destino : null);
+    await decir(reglas.completar(M.prop_ajustes, { nombre, viaje: nombreK(k), ajustes: txtAj }), 'prop_ajustes', 'el resumen de los ajustes', { prop_paso: 'confirma_ajustes', prop_cot: k.id, prop_ajustes: txtAj, prop_vueltas: vueltas, prop_destino: dn });
   };
   const confirmarSi = async k => {
     await anotar(c.id, `2.3 · Dice que sí: se le confirma con cuál viaje (${nombreK(k)}).`);
@@ -321,7 +323,7 @@ ${hilo.slice(-6000)}
     return;
   }
   if (paso === 'confirma_ajustes' && kPaso && d.confirma === true) {
-    await resp.reabrir(c.id, kPaso.id, 'IA', { nota: c.prop_ajustes });
+    await resp.reabrir(c.id, kPaso.id, 'IA', { nota: c.prop_ajustes, destino: c.prop_destino });
     await decir(reglas.completar(M.prop_ajustes_ok, { nombre }), 'prop_ajustes_ok', 'la confirmación de los ajustes', {});
     return;
   }
