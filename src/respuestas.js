@@ -45,7 +45,7 @@ async function reabrir(casoId, cotId, quien, { recotizar = false, nota = null, d
     const viejas = Array.isArray(d.ciudades) ? d.ciudades : [];
     const ciudades = destino.split(/\s*\+\s*/).filter(Boolean).map(n => viejas.find(x => String(x.nombre).toLowerCase() === n.toLowerCase()) || { nombre: n, dias: null });
     const nd = await one(`insert into destinos(caso_id,nombre,ciudades,desde,hasta,salida,fechas,dias,fechas_tipo,mes,detalle,presupuesto_usd,presupuesto,preferencia,visa_necesita,visa_tiene,semaforo,estado)
-      select caso_id,$2,$3,desde,hasta,salida,fechas,dias,fechas_tipo,mes,detalle,presupuesto_usd,presupuesto,preferencia,visa_necesita,visa_tiene,semaforo,'semaforo' from destinos where id=$1 returning *`, [d.id, destino, JSON.stringify(ciudades)]);
+      select caso_id,$2::text,$3::jsonb,desde,hasta,salida,fechas,dias,fechas_tipo,mes,detalle,presupuesto_usd,presupuesto,preferencia,visa_necesita,visa_tiene,semaforo,'semaforo' from destinos where id=$1 returning *`, [d.id, destino, JSON.stringify(ciudades)]);
     await q(`update destinos set estado='descartado', baja_motivo=$2 where id=$1`, [d.id, 'Cambió a ' + destino]);
     await q(`update cotizaciones set estado='no_eligio' where id=$1 and estado='mandada'`, [k.id]);
     await q(`insert into cotizaciones(caso_id,destino_id,viaje,viaja,cuantos,version,estado,items,sena_pct,no_incluye,valida_hasta,base_id,inicio,quien,mandada,moneda)

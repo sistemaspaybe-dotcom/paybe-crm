@@ -233,13 +233,13 @@ async function migrar() {
 async function limpiezas() {
   // 2/12, una sola vez: Tronador (prueba de Sofi) pasó a "solo Tailandia" y se había renombrado el destino.
   // Se deja "Tailandia + Filipinas" como estaba (con su v1) y Tailandia va como destino nuevo para cotizar.
-  if (!await one("select 1 from ajustes where clave='tronador_tailandia_0212'")) {
+  if (!await one("select 1 from ajustes where clave='tronador_tailandia_0212'")) try {
     await q(`update destinos set baja_motivo=motivo where estado='descartado' and baja_motivo is null and motivo='Eligió seguir con otra opción'`);
     const d = await one(`select d.* from destinos d join casos c on c.id=d.caso_id join personas p on p.id=c.persona_id where d.id=28 and c.id=72 and p.nombre='Tronador' and d.nombre='Tailandia'`);
     if (d) {
       const v2 = await one(`select * from cotizaciones where destino_id=28 and version=2 and estado='borrador'`);
       const nd = await one(`insert into destinos(caso_id,nombre,ciudades,desde,hasta,salida,fechas,dias,fechas_tipo,mes,detalle,presupuesto_usd,presupuesto,preferencia,visa_necesita,visa_tiene,semaforo,estado)
-        select caso_id,'Tailandia',$2,desde,hasta,salida,fechas,dias,fechas_tipo,mes,detalle,presupuesto_usd,presupuesto,preferencia,visa_necesita,visa_tiene,semaforo,'semaforo' from destinos where id=28 returning id`, [JSON.stringify((d.ciudades || []).filter(x => /tailandia/i.test(x.nombre)))]);
+        select caso_id,'Tailandia',$1::jsonb,desde,hasta,salida,fechas,dias,fechas_tipo,mes,detalle,presupuesto_usd,presupuesto,preferencia,visa_necesita,visa_tiene,semaforo,'semaforo' from destinos where id=28 returning id`, [JSON.stringify((d.ciudades || []).filter(x => /tailandia/i.test(x.nombre)))]);
       await q(`update destinos set nombre='Tailandia + Filipinas', ciudades=$1, estado='descartado', baja_motivo='Cambió a Tailandia' where id=28`, [JSON.stringify([{ nombre: 'Tailandia', dias: null }, { nombre: 'Filipinas', dias: null }])]);
       await q(`update cotizaciones set estado='no_eligio' where destino_id=28 and estado='mandada'`);
       if (v2) await q(`update cotizaciones set destino_id=$1, version=1, viaje='Tailandia' where id=$2`, [nd.id, v2.id]);
@@ -248,7 +248,7 @@ async function limpiezas() {
       await q(`update avisos set texto='Cotizar Tailandia (antes Tailandia + Filipinas): solo Tailandia, sin Filipinas' where caso_id=72 and not hecho and texto like 'Recotizar Tailandia%'`);
     }
     await q("insert into ajustes(clave,valor) values('tronador_tailandia_0212','1')");
-  }
+  } catch (e) { console.error('arreglo Tronador:', e.message); } // un arreglo de una vez nunca puede tirar abajo el CRM
   if (!await one("select 1 from ajustes where clave='visa_por_destino_0112'")) { // la visa pasó de la consulta a cada destino
     await q(`update destinos d set visa_tiene=c.visa, visa_necesita=true from casos c where c.id=d.caso_id and c.visa in ('tiene','tramitamos') and d.visa_tiene is null`);
     await q("insert into ajustes(clave,valor) values('visa_por_destino_0112','1')");
