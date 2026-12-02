@@ -289,20 +289,7 @@ ${hilo.slice(-6000)}
   };
   const confirmarSi = async k => {
     await anotar(c.id, `2.3 · Dice que sí: se le confirma con cuál viaje (${nombreK(k)}).`);
-    // repaso de todo lo que incluye, sacado de la cotización y la ficha (no lo inventa la IA)
-    const dd = await one('select * from destinos where id=$1', [k.destino_id]) || {};
-    const ad = Number(c.adultos) || 0, me = Number(c.menores) || 0, n = ad + me;
-    const personas = n ? [ad ? `${ad} adulto${ad > 1 ? 's' : ''}` : '', me ? `${me} menor${me > 1 ? 'es' : ''}` : ''].filter(Boolean).join(' y ') : (c.cuantos || '—');
-    const its = (k.items || []).filter(i => i.item || i.detalle);
-    const linea = i => '• ' + [i.item, i.detalle].filter(Boolean).join(': ');
-    const inc = its.filter(i => (i.uso || 'incluido') === 'incluido'), opc = its.filter(i => i.uso === 'opcional');
-    const pv = i => (Number(i.costo) || 0) * (1 + (Number(i.margen) || 0) / 100);
-    const fechas = dd.fechas_tipo === 'fijas' && dd.fechas ? ' · ' + dd.fechas : dd.fechas ? ' · ' + String(dd.fechas).replace(/^Flexible · /, '') : '';
-    await decir(reglas.completar(M.prop_confirma_si, { nombre, viaje: nombreK(k), precio: dinero(k.precio_pp, k.moneda),
-      fechas: fechas + (dd.dias ? ` · ${dd.dias} días` : ''), personas, total: n ? dinero(k.precio_pp * n, k.moneda) : '—',
-      incluye: inc.length ? inc.map(linea).join('\n') : '• Lo que figura en la propuesta',
-      opcionales: opc.length ? '\n\n➕ Opcionales (aparte):\n' + opc.map(i => linea(i) + ` (${dinero(pv(i), k.moneda)} por persona)`).join('\n') : '',
-      no_incluye: k.no_incluye ? '\n\n❌ No incluye: ' + k.no_incluye : '' }), 'prop_confirma_si', 'la confirmación del viaje', { prop_paso: 'confirma_si', prop_cot: k.id });
+    await decir(await textoRepaso(c, k, M, nombreK(k)), 'prop_confirma_si', 'la confirmación del viaje', { prop_paso: 'confirma_si', prop_cot: k.id });
   };
   const ajustes = lista(d.ajustes);
   // descarta algunas opciones y sigue con otras: esas quedan como "No le interesa" (con el motivo), no se borran
@@ -369,6 +356,34 @@ ${hilo.slice(-6000)}
     return;
   }
   if (d.tipo === 'pregunta') { await anotar(c.id, 'Preguntó algo sobre la propuesta: te toca responder.'); return; }
+}
+
+// repaso de todo lo que incluye, sacado de la cotización y la ficha (no lo inventa la IA)
+async function textoRepaso(c, k, M, viaje) {
+  const { dinero } = require('./views');
+  const dd = await one('select * from destinos where id=$1', [k.destino_id]) || {};
+  const ad = Number(c.adultos) || 0, me = Number(c.menores) || 0, n = ad + me;
+  const personas = n ? [ad ? `${ad} adulto${ad > 1 ? 's' : ''}` : '', me ? `${me} menor${me > 1 ? 'es' : ''}` : ''].filter(Boolean).join(' y ') : (c.cuantos || '—');
+  const its = (k.items || []).filter(i => i.item || i.detalle);
+  const linea = i => '• ' + [i.item, i.detalle].filter(Boolean).join(': ');
+  const inc = its.filter(i => (i.uso || 'incluido') === 'incluido'), opc = its.filter(i => i.uso === 'opcional');
+  const pv = i => (Number(i.costo) || 0) * (1 + (Number(i.margen) || 0) / 100);
+  const fechas = dd.fechas ? ' · ' + String(dd.fechas).replace(/^Flexible · /, '') : '';
+  return reglas.completar(M.prop_confirma_si, { nombre: reglas.primerNombre(c.nombre), viaje: viaje || dd.nombre || k.viaje, precio: dinero(k.precio_pp, k.moneda),
+    fechas: fechas + (dd.dias ? ` · ${dd.dias} días` : ''), personas, total: n ? dinero(k.precio_pp * n, k.moneda) : '—',
+    incluye: inc.length ? inc.map(linea).join('\n') : '• Lo que figura en la propuesta',
+    opcionales: opc.length ? '\n\n➕ Opcionales (aparte):\n' + opc.map(i => linea(i) + ` (${dinero(pv(i), k.moneda)} por persona)`).join('\n') : '',
+    no_incluye: k.no_incluye ? '\n\n❌ No incluye: ' + k.no_incluye : '' });
+}
+// el equipo lo manda con un botón (ej. dijo que sí por teléfono): mismo repaso, y su "sí" lo convierte
+async function mandarRepaso(casoId, cotId) {
+  const c = await one('select c.*, p.nombre from casos c join personas p on p.id=c.persona_id where c.id=$1', [casoId]);
+  const k = await one(`select * from cotizaciones where id=$1 and caso_id=$2 and estado='mandada'`, [cotId, casoId]);
+  if (!c || !k) throw new Error('no hay una propuesta mandada para repasar');
+  const texto = await textoRepaso(c, k, await reglas.mensajes());
+  await require('./canales').enviar(c.id, texto, { auto: true });
+  await q(`update casos set prop_paso='confirma_si', prop_cot=$2, borrador=null, borrador_tipo=null, actualizado=now() where id=$1`, [c.id, k.id]);
+  await anotar(c.id, '2.3 · Se le mandó el repaso para que confirme. Cuando diga que sí, pasa a Oportunidad.');
 }
 
 // manda las preguntas sola por Instagram, una sola vez por consulta, si está activado en Ajustes,
@@ -555,4 +570,4 @@ ${(await q('select texto from chats where caso_id=$1 order by creado', [casoId])
   await anotar(casoId, 'La IA leyó las notas de la visita y armó el WhatsApp con lo que hablaron' + (faltan.length ? ' y lo que falta.' : '.'));
 }
 
-module.exports = { visaPara, chequearVisas, preguntarIA, visita, mandarAuto, clasificar, hayIA, programar, analizar, ponerSemaforo, revisarRecordatorios, revisarSeguimientos, enCola };
+module.exports = { mandarRepaso, visaPara, chequearVisas, preguntarIA, visita, mandarAuto, clasificar, hayIA, programar, analizar, ponerSemaforo, revisarRecordatorios, revisarSeguimientos, enCola };
