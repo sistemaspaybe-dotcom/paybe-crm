@@ -111,6 +111,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
       nuevo: 'Escribió el cliente. Todavía nadie le pidió los datos para cotizar.',
       preguntando: 'Hay que pedirle los datos que faltan para cotizar (la IA arma el mensaje con todo junto).',
       aguardando: 'Ya se le pidieron los datos y estamos esperando que conteste. Si falta algo, se le repregunta solo eso.',
+      confirmando: 'Ya dio todo: se le mandó un resumen de lo que le vamos a cotizar para que confirme o sume algo antes de que Sol cotice.',
       para_cotizar: 'Está todo lo necesario: hay que cotizar. El semáforo ayuda a priorizar.',
       cotizando: 'Alguien del equipo está armando la cotización.',
       esperando: 'Se le mandó la propuesta y esperamos su respuesta (sí, ajustes o no).',
@@ -615,7 +616,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
     const d = await one('select * from destinos where id=$1', [req.params.id]); if (!d) return res.status(404).send('No existe');
     const c = await one('select c.*, p.nombre, p.instagram_id from casos c join personas p on p.id=c.persona_id where c.id=$1', [d.caso_id]);
     // no se cotiza hasta tener todo lo que hace falta
-    if (c.fase === 'lead' && ['nuevo', 'preguntando', 'aguardando', 'para_cotizar'].includes(c.etapa)
+    if (c.fase === 'lead' && ['nuevo', 'preguntando', 'aguardando', 'confirmando', 'para_cotizar'].includes(c.etapa)
       && reglas.faltanParaCotizar(c, await q('select * from destinos where caso_id=$1', [c.id])).length) return res.redirect(`/caso/${c.id}?falta=1`);
     let k = await one(`select * from cotizaciones where destino_id=$1 and estado='borrador' order by id desc limit 1`, [d.id]);
     if (!k) {

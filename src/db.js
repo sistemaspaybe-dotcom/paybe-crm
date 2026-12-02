@@ -127,6 +127,9 @@ alter table casos add column if not exists encuesta_token text;
 alter table casos add column if not exists visa text;
 alter table casos add column if not exists responsable text;
 alter table casos add column if not exists baja_etapa text;
+alter table casos add column if not exists resumen_en timestamptz; -- cuándo se le mandó el resumen para confirmar
+alter table casos add column if not exists resumen_ok timestamptz; -- cuándo confirmó el resumen
+alter table casos add column if not exists resumenes int;
 alter table destinos add column if not exists visa_necesita boolean; -- ¿pide visa? (lo chequea la IA, se puede cambiar)
 alter table destinos add column if not exists visa_tiene text; -- tiene | tramitamos
 alter table destinos add column if not exists visa_nota text;

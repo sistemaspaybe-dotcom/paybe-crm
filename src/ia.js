@@ -114,6 +114,7 @@ Devolvé SOLO un JSON con esta forma (null cuando el cliente no lo dijo; no inve
  "visa_pide": true si alguno de los destinos le pide visa a un argentino con pasaporte argentino (ej. Estados Unidos, Canadá, Australia, Nueva Zelanda, India, China…), false si no, null si no hay destino,
  "visa": "tiene" si dijo que ya tienen la visa, "tramitamos" si pidió que se la tramite Paybe, "no_tiene" si dijo que no la tiene, null si no lo dijo,
  "aporta": true si en sus mensajes NUEVOS (los que están después de nuestra última respuesta) el cliente da algún dato del viaje o pide una cotización; false si solo saluda, escribe "prueba", manda un sticker, un emoji, un audio o algo sin datos,
+ "confirma_resumen": ${c.etapa === 'confirmando' ? 'true si en sus mensajes nuevos el cliente dice que el resumen está bien o solo suma detalles (ciudades, actividades, preferencias); false si dice que algo está mal o cambia algo importante (destino, fechas, cuántos viajan)' : 'null'},
  "solo_precio": true si pidió solo el precio o dijo que está comparando en varios lados,
  "faltan": [lo que falta de la lista de su tipo],
  "mensaje": ${repreguntar ? `ya se le hicieron las preguntas y contestó una parte. Tiene que sonar escrito por una persona, no por un bot: corto y natural, como "¡Genial, NOMBRE! Para armarte la cotización me faltaría saber X e Y. ¿Me lo pasás?" (si son 1 o 2 cosas, en una sola oración sin lista; si son más, lista corta). No arranques con "gracias por tu respuesta" ni agradezcas de nuevo: suena repetido. Nunca repitas un mensaje que PAYBE ya mandó en el chat. Pedile SOLO lo que todavía falta (para las fechas, si falta: \"¿Son fechas fijas o flexibles? Si son fijas, ¿cuáles? Si son flexibles, ¿cuántos días más o menos?\"; para la categoría preguntá exactamente así: \"¿Cómo les gustaría viajar? Vuelo económico o business, y alojamiento: hotel 3, 4 o 5 estrellas, all inclusive o departamento\"; nunca preguntes para cuándo lo quiere confirmado) de los datos que se necesitan sí o sí (no repreguntes lo que ya dijo ni lo opcional): pedile lo que falta, numerado si es más de una cosa, cálido y cercano, en español rioplatense, sin palabras guarangas, con un emoji como mucho. Si ya está todo, null.` : modoPreguntar ? `un único mensaje para mandarle por chat (Instagram o WhatsApp) preguntando TODO lo que falta junto, numerado, cálido y cercano, en español rioplatense, sin palabras guarangas, con un emoji como mucho. Saludá por el nombre (si PAYBE ya saludó en el chat, no vuelvas a decir hola ni a agradecer que escribió: andá directo a las preguntas). No preguntes lo que ya dijo. Para las fechas preguntá así: \"¿Tienen fechas fijas o son flexibles? Si son fijas, ¿qué fechas? Si son flexibles, ¿para cuándo más o menos y cuántos días?\" (si ya dijo un mes o una época, solo preguntá si las fechas son fijas o flexibles dentro de ese mes y cuántos días). Si no contó qué busca en el viaje, preguntá: \"¿Qué les gustaría hacer en el viaje? (playa y descanso, cultura, aventura, gastronomía, compras…)\". Si nombró países pero no ciudades o lugares, preguntá: \"¿Tienen alguna ciudad o lugar en mente, o les proponemos un recorrido según lo que buscan?\". Usá preguntas simples que cualquiera entienda. Para la categoría preguntá exactamente así: \"¿Cómo les gustaría viajar? Vuelo económico o business, y alojamiento: hotel 3, 4 o 5 estrellas, all inclusive o departamento\". Si el destino le pide visa a un argentino (visa_pide true) y no dijo nada de la visa, sumá a la lista numerada: \"¿Ya tienen la visa de [país]? Si no, se la podemos tramitar nosotros\". Al final, fuera de la lista numerada, agregá: \"Si es por algo especial (cumpleaños, luna de miel, aniversario, despedida de solteros…), contanos así lo tenemos en cuenta 😊\" (si ya lo dijo, no). No preguntes para cuándo quiere tenerlo confirmado. Si hay varios destinos, aclará que vas a armar una propuesta para cada uno, que las respuestas sirven para todos y que si para alguno tiene algo particular o distinto lo cuente; si son viajes distintos, ordená las preguntas por viaje. Si no sabés si es un viaje combinado o está eligiendo, preguntalo ahí mismo. Si no falta nada, null.` : 'null'}}
@@ -186,12 +187,21 @@ ${hilo}
   // 2 · ¿está todo lo que Sol necesita para cotizar? Lo decide la ficha (los datos de abajo), no la IA
   const ahora = await one('select * from casos where id=$1', [c.id]);
   const faltan = reglas.faltanParaCotizar(ahora, await q('select * from destinos where caso_id=$1', [c.id]));
+  let confirmoAhora = false;
+  if (c.etapa === 'confirmando' && ultimo?.entrante) {
+    if (d.confirma_resumen === false && (c.resumenes || 0) < 2 && !faltan.length) { await anotar(c.id, 'Corrigió algo del resumen: se le manda el resumen actualizado.'); await mandarResumen(c.id); return; }
+    if (d.confirma_resumen === false) { await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [c.id, 'Corrigió el resumen: revisar la ficha y seguir a mano']); await anotar(c.id, 'Corrigió el resumen: queda para revisarlo a mano.'); return; }
+    confirmoAhora = true;
+    await q(`update casos set resumen_ok=now(), etapa='para_cotizar', borrador=null, borrador_tipo=null, actualizado=now() where id=$1`, [c.id]);
+    await anotar(c.id, 'Confirmó el resumen' + (puestos.length ? ' y sumó: ' + puestos.join(', ') : '') + '. Pasa a Para cotizar.');
+    await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [c.id, 'Está para cotizar (confirmó el resumen)']);
+  }
   if (!faltan.length) {
     await ponerSemaforo(c.id, R);
     // 1.3 · ya dio todo: se le avisa que se le arma la cotización (sale solo; si algún destino da rojo, no: eso lo ve Sol)
     const ahora = await one('select etapa, preguntas_en from casos where id=$1', [c.id]);
     const rojo = await one(`select 1 from destinos where caso_id=$1 and semaforo='rojo' and estado<>'descartado'`, [c.id]);
-    if (ahora?.etapa === 'para_cotizar' && ahora.preguntas_en && !rojo && d.aporta !== false
+    if (ahora?.etapa === 'para_cotizar' && ahora.preguntas_en && !rojo && (d.aporta !== false || confirmoAhora)
         && !await one(`select 1 from actividad where caso_id=$1 and texto like '1.3%'`, [c.id])) {
       const M = await reglas.mensajes();
       const ds = await q(`select nombre from destinos where caso_id=$1 and estado<>'descartado' order by id`, [c.id]);
@@ -281,6 +291,31 @@ async function mandarAuto(casoId, texto, que) {
   } catch (e) { await anotar(casoId, `No se pudo mandar solo (${que}): ${e.message}. Quedó el borrador para mandarlo a mano.`); return false; }
 }
 
+// 1.25 · el resumen de lo que le vamos a cotizar, armado con lo que quedó en la ficha (no inventa nada)
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const dm = v => { const x = new Date(String(v.toISOString?.() || v).slice(0, 10) + 'T12:00:00Z'); return `${x.getUTCDate()}/${x.getUTCMonth() + 1}`; };
+async function textoResumen(casoId) {
+  const c = await one('select c.*, p.nombre from casos c join personas p on p.id=c.persona_id where c.id=$1', [casoId]);
+  const ds = await q(`select * from destinos where caso_id=$1 and estado not in ('descartado','no_eligio') order by id`, [casoId]);
+  const fechas = d => d.fechas_tipo === 'flexible' && d.mes ? `fechas flexibles en ${MESES[Number(d.mes.slice(5, 7)) - 1]} ${d.mes.slice(0, 4)}` : d.fechas_tipo === 'fijas' && d.desde && d.hasta ? `del ${dm(d.desde)} al ${dm(d.hasta)}` : d.fechas || '';
+  const lineas = ds.map((d, i) => `${ds.length > 1 ? i + 1 + '. ' : '• '}${d.nombre}: ${[fechas(d), d.dias ? d.dias + ' días' : '', d.detalle].filter(Boolean).join(', ')}`);
+  const cat = String(c.categoria || '').split(' · ').filter(Boolean).map(x => x === 'Sin preferencia (lo que proponga Paybe)' ? 'alojamiento a propuesta nuestra' : x === 'Sin preferencia' ? 'vuelo a propuesta nuestra'
+    : ['Económico', 'Premium economy', 'Business', 'Primera'].includes(x) ? 'vuelo ' + x.toLowerCase() : /^Hotel (\d)★$/.test(x) ? 'hotel ' + x.match(/\d/)[0] + ' estrellas' : x.toLowerCase()).join(' y ');
+  const viajan = c.adultos ? `${c.adultos} adulto${c.adultos > 1 ? 's' : ''}${c.menores ? ` y ${c.menores} menor${c.menores > 1 ? 'es' : ''}` : ''}` : c.cuantos;
+  const comun = [viajan, c.salida && 'saliendo desde ' + c.salida, cat, c.presupuesto && 'presupuesto: ' + c.presupuesto].filter(Boolean).join(', ');
+  const visas = ds.filter(d => d.visa_necesita).map(d => d.visa_tiene === 'tiene' ? `ya tienen la visa para ${d.nombre}` : `para ${d.nombre.split(' + ')[0]} te la podemos tramitar nosotros`);
+  const detalle = [...lineas, comun && `${ds.length === 2 ? 'Para las dos' : ds.length > 2 ? 'Para todas' : 'Para el viaje'}: ${comun}.`, visas.length && '🛂 Visa: ' + visas.join('; ') + '.'].filter(Boolean).join('\n');
+  const M = await reglas.mensajes();
+  return reglas.completar(M.confirmar, { nombre: reglas.primerNombre(c.nombre), cuantas: ds.length > 1 ? `${ds.length} cotizaciones` : 'la cotización', detalle });
+}
+async function mandarResumen(casoId) {
+  const texto = await textoResumen(casoId);
+  await q('update casos set resumen_en=now(), resumenes=coalesce(resumenes,0)+1 where id=$1', [casoId]);
+  await anotar(casoId, '1.25 · Se armó el resumen para que confirme antes de cotizar.');
+  if (!await mandarAuto(casoId, texto, 'el resumen para confirmar'))
+    await q(`update casos set borrador=$1, borrador_tipo='confirmar', borrador_en=now() where id=$2`, [texto, casoId]);
+}
+
 async function ponerSemaforo(casoId, R) {
   R = R || await reglas.todas();
   const c = await one('select * from casos where id=$1', [casoId]);
@@ -295,10 +330,18 @@ async function ponerSemaforo(casoId, R) {
   }
   const faltan = reglas.faltanParaCotizar(c, await q('select * from destinos where caso_id=$1', [casoId]));
   if (ds.length && ['nuevo', 'preguntando', 'aguardando'].includes(c.etapa) && !faltan.length) {
-    await q(`update casos set etapa='para_cotizar', borrador=null, borrador_tipo=null, actualizado=now() where id=$1`, [c.id]);
     const col = await q('select nombre, semaforo from destinos where caso_id=$1 and semaforo is not null order by id', [c.id]);
-    await anotar(c.id, 'Semáforo: ' + col.map(x => `${x.nombre} ${{ verde: '🟢', amarillo: '🟡', rojo: '🔴' }[x.semaforo]}`).join(', ') + '. Pasa a Para cotizar.');
-    await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [c.id, 'Está para cotizar']);
+    const sem = 'Semáforo: ' + col.map(x => `${x.nombre} ${{ verde: '🟢', amarillo: '🟡', rojo: '🔴' }[x.semaforo]}`).join(', ') + '.';
+    // si los datos vinieron por el chat, antes de cotizar se le manda un resumen para que confirme o sume algo
+    if (c.preguntas_en && !c.resumen_ok && !await one(`select 1 from destinos where caso_id=$1 and semaforo='rojo' and estado<>'descartado'`, [c.id])) {
+      await q(`update casos set etapa='confirmando', borrador=null, borrador_tipo=null, actualizado=now() where id=$1`, [c.id]);
+      await anotar(c.id, sem + ' Pasa a Confirmando: se le manda el resumen de lo que le vamos a cotizar.');
+      await mandarResumen(c.id);
+    } else {
+      await q(`update casos set etapa='para_cotizar', borrador=null, borrador_tipo=null, actualizado=now() where id=$1`, [c.id]);
+      await anotar(c.id, sem + ' Pasa a Para cotizar.');
+      await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [c.id, 'Está para cotizar']);
+    }
   }
 }
 
@@ -346,7 +389,7 @@ async function revisarSeguimientos() {
   const sin = await q(`select c.id, p.nombre, (select string_agg(nombre, ' y ' order by id) from destinos where caso_id=c.id and estado<>'descartado') destinos, c.destino
     from casos c join personas p on p.id=c.persona_id
     join lateral (select entrante, creado from mensajes where caso_id=c.id order by creado desc limit 1) u on true
-    where c.fase='lead' and c.etapa='aguardando' and c.preguntas_en is not null and (c.borrador is null or c.borrador_tipo='recordatorio')
+    where c.fase='lead' and c.etapa in ('aguardando','confirmando') and c.preguntas_en is not null and (c.borrador is null or c.borrador_tipo in ('recordatorio','confirmar'))
       and not u.entrante and u.creado < now() - interval '3 days'
       and not exists (select 1 from actividad a where a.caso_id=c.id and a.texto like '1.5%' and a.creada > u.creado)`);
   for (const r of sin) {

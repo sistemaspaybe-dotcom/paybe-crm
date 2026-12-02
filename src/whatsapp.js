@@ -62,7 +62,7 @@ async function registrar({ tel, nombre, mid, entrante, texto, cuando }) {
     const rec = c.borrador_tipo === 'recordatorio';
     await q(`update casos set borrador=null, borrador_tipo=null${rec ? ', recordatorio_en=now()' : ''} where id=$1`, [c.id]); await anotar(rec ? 'Se mandó el recordatorio.' : 'Se le pidió lo que faltaba.');
   }
-  if (entrante && c.fase === 'lead' && ['nuevo', 'preguntando', 'aguardando', 'para_cotizar'].includes(c.etapa)) ia().programar(c.id);
+  if (entrante && c.fase === 'lead' && ['nuevo', 'preguntando', 'aguardando', 'confirmando', 'para_cotizar'].includes(c.etapa)) ia().programar(c.id);
   return true;
 }
 
