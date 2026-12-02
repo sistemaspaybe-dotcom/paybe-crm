@@ -127,6 +127,9 @@ alter table casos add column if not exists encuesta_token text;
 alter table casos add column if not exists visa text;
 alter table casos add column if not exists responsable text;
 alter table casos add column if not exists baja_etapa text;
+alter table destinos add column if not exists visa_necesita boolean; -- ¿pide visa? (lo chequea la IA, se puede cambiar)
+alter table destinos add column if not exists visa_tiene text; -- tiene | tramitamos
+alter table destinos add column if not exists visa_nota text;
 alter table mensajes add column if not exists documento_id int; -- archivo que vino en el mensaje (guardado en documentos) -- en qué etapa estaba cuando se cayó -- quién del equipo lleva la consulta -- no_necesita | tiene | tramitamos
 alter table casos add column if not exists visa_pide boolean; -- la IA ve que el destino pide visa
 alter table casos add column if not exists sena_seguimiento_en timestamptz;
@@ -218,6 +221,10 @@ async function migrar() {
   await q("insert into ajustes(clave,valor) values('migracion_etapas_v4', now()::text)");
 }
 async function limpiezas() {
+  if (!await one("select 1 from ajustes where clave='visa_por_destino_0112'")) { // la visa pasó de la consulta a cada destino
+    await q(`update destinos d set visa_tiene=c.visa, visa_necesita=true from casos c where c.id=d.caso_id and c.visa in ('tiene','tramitamos') and d.visa_tiene is null`);
+    await q("insert into ajustes(clave,valor) values('visa_por_destino_0112','1')");
+  }
   // 27/11, una sola vez: borrar las pruebas que pidió Sofi (demo 🧪 y sus chats de prueba en Instagram y WhatsApp).
   // Solo si el caso es de una persona con ese nombre, para no tocar nada más.
   if (!await one("select 1 from ajustes where clave='limpieza_pruebas_2711'")) {

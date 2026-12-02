@@ -32,6 +32,21 @@ async function preguntarIA(pedido, maxTokens = 3000) {
 const txt = v => (typeof v === 'string' || typeof v === 'number') && String(v).trim() && !/^(null|undefined|n\/a)$/i.test(String(v).trim()) ? String(v).trim().slice(0, 200) : null;
 const num = v => { const n = Number(String(v ?? '').replace(/[^\d.]/g, '')); return Number.isFinite(n) && n > 0 ? Math.round(n) : null; };
 
+// ¿pide visa cada destino? Lo chequea la IA para un pasaporte argentino, saliendo desde donde sale (se puede corregir en la ficha)
+async function chequearVisas(casoId) {
+  if (!hayIA()) return;
+  const c = await one('select salida from casos where id=$1', [casoId]);
+  const ds = await q(`select id, nombre, salida from destinos where caso_id=$1 and visa_necesita is null and estado not in ('descartado','no_eligio')`, [casoId]);
+  if (!ds.length) return;
+  const r = await preguntarIA(`Una agencia de viajes de Argentina. Los pasajeros viajan con pasaporte argentino. Para cada viaje, ¿necesitan tramitar una visa (o autorización tipo ESTA, eTA o ETIAS) antes de viajar? Tené en cuenta también las escalas típicas desde la ciudad de salida (por ejemplo, conexión por Estados Unidos). Si no estás seguro, poné necesita null.
+Viajes: ${JSON.stringify(ds.map(d => ({ id: d.id, destino: d.nombre, sale_desde: d.salida || c?.salida || 'Buenos Aires' })))}
+Devolvé SOLO un JSON: {"viajes": [{"id": número, "necesita": true | false | null, "nota": "muy corto, ej. 'Visa de turista de EE.UU.' o 'Argentinos no necesitan visa'"}]}`, 800);
+  for (const v of Array.isArray(r?.viajes) ? r.viajes : []) {
+    if (!ds.some(d => d.id === Number(v.id)) || typeof v.necesita !== 'boolean') continue;
+    await q('update destinos set visa_necesita=$1, visa_nota=$2 where id=$3 and visa_necesita is null', [v.necesita, txt(v.nota), Number(v.id)]);
+  }
+}
+
 async function hiloDe(casoId) {
   const msgs = await q('select entrante, texto from (select * from mensajes where caso_id=$1 order by creado desc limit 60) m order by creado', [casoId]);
   const chats = await q('select texto from chats where caso_id=$1 order by creado', [casoId]);
@@ -82,14 +97,15 @@ Devolvé SOLO un JSON con esta forma (null cuando el cliente no lo dijo; no inve
  "caso": "uno" (un destino) | "combinado" (varios destinos en el mismo viaje) | "opciones" (está eligiendo entre destinos) | "distintos" (viajes distintos en fechas distintas),
  "cuantos": texto corto, "salida": ciudad de salida, "presupuesto": como lo dijo, "presupuesto_usd": número por persona en dólares o null, "confirma": cuándo quiere confirmar,
  "ocasion": si es por algo especial (cumpleaños, luna de miel, aniversario, viaje soñado), "categoria": qué categoría busca (aéreo económico o business, tipo de alojamiento), "whatsapp": teléfono, "mail": mail,
- "destinos": [{"nombre": destino corto (un viaje combinado va como UN destino, ej. "Japón + China"), "fechas": como lo dijo, "dias": número o null, "detalle": qué quiere ver o hacer, "presupuesto_usd": número por persona si es distinto para este destino, o null, "preferencia": true si dijo que este le tira más}],
+ "destinos": [{"nombre": destino corto (un viaje combinado va como UN destino, ej. "Japón + China"), "fechas": como lo dijo, "dias": número o null, "detalle": qué quiere ver o hacer, "presupuesto_usd": número por persona si es distinto para este destino, o null, "preferencia": true si dijo que este le tira más, "visa": "tiene" si dijo que ya tiene la visa para este destino, "tramitamos" si quiere que se la tramite Paybe, null si no lo dijo}],
  "visa_pide": true si alguno de los destinos le pide visa a un argentino con pasaporte argentino (ej. Estados Unidos, Canadá, Australia, Nueva Zelanda, India, China…), false si no, null si no hay destino,
  "visa": "tiene" si dijo que ya tienen la visa, "tramitamos" si quiere que se la tramite Paybe, null si no lo dijo,
  "aporta": true si en sus mensajes NUEVOS (los que están después de nuestra última respuesta) el cliente da algún dato del viaje o pide una cotización; false si solo saluda, escribe "prueba", manda un sticker, un emoji, un audio o algo sin datos,
  "solo_precio": true si pidió solo el precio o dijo que está comparando en varios lados,
  "faltan": [lo que falta de la lista de su tipo],
  "mensaje": ${repreguntar ? `ya se le hicieron las preguntas y contestó una parte. Tiene que sonar escrito por una persona, no por un bot: corto y natural, como "¡Genial, NOMBRE! Para armarte la cotización me faltaría saber X e Y. ¿Me lo pasás?" (si son 1 o 2 cosas, en una sola oración sin lista; si son más, lista corta). No arranques con "gracias por tu respuesta" ni agradezcas de nuevo: suena repetido. Nunca repitas un mensaje que PAYBE ya mandó en el chat. Pedile SOLO lo que todavía falta (para la categoría preguntá exactamente así: \"¿Cómo les gustaría viajar? Vuelo económico o business, y alojamiento: hotel 3, 4 o 5 estrellas, all inclusive o departamento\"; nunca preguntes para cuándo lo quiere confirmado) de los datos que se necesitan sí o sí (no repreguntes lo que ya dijo ni lo opcional): pedile lo que falta, numerado si es más de una cosa, cálido y cercano, en español rioplatense, sin palabras guarangas, con un emoji como mucho. Si ya está todo, null.` : modoPreguntar ? `un único mensaje para mandarle por chat (Instagram o WhatsApp) preguntando TODO lo que falta junto, numerado, cálido y cercano, en español rioplatense, sin palabras guarangas, con un emoji como mucho. Saludá por el nombre (si PAYBE ya saludó en el chat, no vuelvas a decir hola ni a agradecer que escribió: andá directo a las preguntas). No preguntes lo que ya dijo (si dijo el mes o las fechas, no vuelvas a preguntar fechas; como mucho, cuántos días). Usá preguntas simples que cualquiera entienda. Para la categoría preguntá exactamente así: \"¿Cómo les gustaría viajar? Vuelo económico o business, y alojamiento: hotel 3, 4 o 5 estrellas, all inclusive o departamento\". Si el destino le pide visa a un argentino (visa_pide true) y no dijo nada de la visa, sumá a la lista numerada: \"¿Ya tienen la visa de [país]? Si no, se la podemos tramitar nosotros\". Al final, fuera de la lista numerada, agregá: \"Si es por algo especial (cumpleaños, luna de miel, aniversario, despedida de solteros…), contanos así lo tenemos en cuenta 😊\" (si ya lo dijo, no). No preguntes para cuándo quiere tenerlo confirmado. Si hay varios destinos, aclará que vas a armar una propuesta para cada uno, que las respuestas sirven para todos y que si para alguno tiene algo particular o distinto lo cuente; si son viajes distintos, ordená las preguntas por viaje. Si no sabés si es un viaje combinado o está eligiendo, preguntalo ahí mismo. Si no falta nada, null.` : 'null'}}
-Ya conocidos: nombre ${JSON.stringify(c.nombre)}${destinosAntes.length ? `, destinos ${JSON.stringify(destinosAntes.map(d => d.nombre))}` : ''}.
+${destinosAntes.some(x => x.visa_necesita && !x.visa_tiene) ? `Destinos que piden visa y todavía no sabemos si la tiene: ${destinosAntes.filter(x => x.visa_necesita && !x.visa_tiene).map(x => x.nombre).join(', ')}. Si vas a escribirle un mensaje, sumá en una línea si ya tiene la visa o si se la tramitamos nosotros (no es obligatorio para cotizar).
+` : ''}Ya conocidos: nombre ${JSON.stringify(c.nombre)}${destinosAntes.length ? `, destinos ${JSON.stringify(destinosAntes.map(d => d.nombre))}` : ''}.
 
 <conversacion>
 ${hilo}
@@ -139,9 +155,12 @@ ${hilo}
     let ex = destinosAntes.find(y => norm(y.nombre) === norm(nombre)) || (destinosAntes.length === 1 && Array.isArray(d.destinos) && d.destinos.length === 1 ? destinosAntes[0] : null);
     if (!ex) { ex = await one('insert into destinos(caso_id,nombre) values($1,$2) returning *', [c.id, nombre]); destinosAntes.push(ex); puestos.push('destino ' + nombre); }
     else if (ex.nombre !== nombre && ex.estado === 'pendiente') await q('update destinos set nombre=$1 where id=$2', [nombre, ex.id]);
+    const vt = ['tiene', 'tramitamos'].includes(x.visa) ? x.visa : ['tiene', 'tramitamos'].includes(d.visa) ? d.visa : null;
+    if (vt && !ex.visa_tiene) { await q('update destinos set visa_tiene=$1, visa_necesita=true where id=$2', [vt, ex.id]); ex.visa_tiene = vt; puestos.push('visa (' + nombre + ')'); }
     for (const [k, v] of Object.entries(datos)) if (v != null && String(v) !== String(ex[k] ?? '')) { await q(`update destinos set ${k}=$1 where id=$2`, [v, ex.id]); ex[k] = v; }
   }
   if (!c.destino && destinosAntes.length) await q('update casos set destino=$1 where id=$2', [destinosAntes.map(x => x.nombre).join(' / '), c.id]);
+  await chequearVisas(c.id).catch(e => anotar(c.id, 'No se pudo chequear la visa: ' + e.message));
   if (puestos.length) await anotar(c.id, 'Se completó solo desde la conversación: ' + puestos.join(', ') + '.');
 
   // 2 · ¿está todo lo que Sol necesita para cotizar? Lo decide la ficha (los datos de abajo), no la IA
@@ -337,4 +356,4 @@ ${(await q('select texto from chats where caso_id=$1 order by creado', [casoId])
   await anotar(casoId, 'La IA leyó las notas de la visita y armó el WhatsApp con lo que hablaron' + (faltan.length ? ' y lo que falta.' : '.'));
 }
 
-module.exports = { preguntarIA, visita, mandarAuto, clasificar, hayIA, programar, analizar, ponerSemaforo, revisarRecordatorios, revisarSeguimientos, enCola };
+module.exports = { chequearVisas, preguntarIA, visita, mandarAuto, clasificar, hayIA, programar, analizar, ponerSemaforo, revisarRecordatorios, revisarSeguimientos, enCola };
