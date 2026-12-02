@@ -224,7 +224,7 @@ app.post('/nuevo', wrap(async (req, res) => {
 // ---- caso ----
 app.post('/caso/:id/aviso', wrap(async (req, res) => {
   await q('insert into avisos(caso_id,para,texto) values($1,$2,$3)', [req.params.id, req.body.para, req.body.texto]);
-  await log(req.params.id, req.session.quien, 'Aviso creado: ' + req.body.texto); res.redirect('/caso/' + req.params.id);
+  await log(req.params.id, req.session.quien, 'Recordatorio creado: ' + req.body.texto); res.redirect('/caso/' + req.params.id + '?tab=rec');
 }));
 app.post('/caso/:id/baja', wrap(async (req, res) => {
   const c = await one('select * from casos where id=$1', [req.params.id]);
