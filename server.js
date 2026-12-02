@@ -93,11 +93,13 @@ async function lista(req, res, fase, titulo, ruta) {
   const orden = Object.keys(FASES[fase].etapas);
   // filtros arriba: primero qué hago (responder / esperar), después la etapa
   const toca = r => ['nueva', 'te_toca'].includes(conv.estadoChat(r)), espera = r => conv.estadoChat(r) === 'esperando';
-  const f = String(req.query.ver || ''), filtro = f === 'toca' ? toca : f === 'espera' ? espera : orden.includes(f) ? r => r.etapa === f : f === 'perdidos' ? () => false : null;
+  // al abrir la lista, arranca filtrada por "Te toca responder" (si no hay ninguno, muestra todos)
+  const f0 = req.query.ver == null ? (rows.some(toca) ? 'toca' : '') : String(req.query.ver) === 'todos' ? '' : String(req.query.ver);
+  const f = f0, filtro = f === 'toca' ? toca : f === 'espera' ? espera : orden.includes(f) ? r => r.etapa === f : f === 'perdidos' ? () => false : null;
   const chipF = (k, txt, n, col) => `<a class="chip" href="${f === k ? ruta + (req.query.orden ? '?orden=' + encodeURIComponent(req.query.orden) : '') : ruta + '?ver=' + k + (req.query.orden ? '&orden=' + encodeURIComponent(req.query.orden) : '')}" style="text-decoration:none;${f === k ? 'outline:2px solid var(--azul);' : ''}${col || ''}">${txt} · ${n}</a>`;
   const nT = rows.filter(toca).length, nE = rows.filter(espera).length;
   const conOrden = req.query.orden ? 'orden=' + encodeURIComponent(req.query.orden) : '';
-  const seg = (k, txt) => `<a href="${k ? ruta + '?ver=' + k + (conOrden ? '&' + conOrden : '') : ruta + (conOrden ? '?' + conOrden : '')}" style="padding:10px 16px;border-radius:10px;text-decoration:none;font-weight:800;${(f || '') === k ? 'background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.08);' : ''}color:${k === 'toca' ? '#B84A53' : 'var(--azul)'}">${txt}</a>`;
+  const seg = (k, txt) => `<a href="${ruta + '?ver=' + (k || 'todos') + (conOrden ? '&' + conOrden : '')}" style="padding:10px 16px;border-radius:10px;text-decoration:none;font-weight:800;${(f || '') === k ? 'background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.08);' : ''}color:${k === 'toca' ? '#B84A53' : 'var(--azul)'}">${txt}</a>`;
   const segmentos = `<div class=segm style="display:inline-flex;gap:4px;background:#F3E9E4;padding:4px;border-radius:12px;margin:4px 0 10px">${seg('toca', `<span class=toca${nT ? '' : ' style="opacity:.5"'}>● Te toca responder · ${nT}</span>`)}${seg('espera', `⏳ Esperando<span class=solo-pc> al cliente</span> · ${nE}`)}${seg('', `Todos · ${rows.length}`)}</div>`;
   const qOrden = o => { const u = new URLSearchParams(req.query); u.set('orden', o); return ruta + '?' + u; };
   const selOrden = `<span style="float:right;margin-top:10px" class=mut>Ordenar: <a href="${qOrden('nuevo')}" style="${orden_ === 'nuevo' ? 'font-weight:800;color:var(--azul)' : ''}">más nuevos primero</a> · <a href="${qOrden('espera')}" style="${orden_ === 'espera' ? 'font-weight:800;color:var(--azul)' : ''}">el que más espera primero</a></span>`;
@@ -111,7 +113,7 @@ async function lista(req, res, fase, titulo, ruta) {
   const ordenParam = req.query.orden ? '&orden=' + encodeURIComponent(req.query.orden) : '';
   // las etapas como un camino (tipo Salesforce): Todos aparte a la izquierda, las etapas en flechas y Perdidos al final
   const barraEtapas = (() => {
-    const urlDe = k => k === 'todos' ? ruta + (ordenParam ? '?' + ordenParam.slice(1) : '') : f === k ? ruta + (ordenParam ? '?' + ordenParam.slice(1) : '') : ruta + '?ver=' + k + ordenParam;
+    const urlDe = k => k === 'todos' || f === k ? ruta + '?ver=todos' + ordenParam : ruta + '?ver=' + k + ordenParam;
     const pasos = [['todos', 'Todos', rows.length], ...orden.map(e => [e, FASES[fase].etapas[e], rows.filter(r => r.etapa === e).length]), ['perdidos', '✕ Perdidos', perdidos.length]];
     const sel = k => k === 'todos' ? !orden.includes(f) && f !== 'perdidos' : f === k;
     const QUE_P = { ...QUE_ES, perdidos: 'No siguieron · con el motivo' };
