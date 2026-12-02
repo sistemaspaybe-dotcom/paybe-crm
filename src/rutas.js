@@ -204,7 +204,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
     // destinos como en la maqueta B: cada tarjeta es una opción de viaje (una cotización), con sus ciudades, desde–hasta y desde dónde sale
     const iso = d => d ? new Date(d).toISOString().slice(0, 10) : '';
     const ciudadesDe = d => Array.isArray(d.ciudades) && d.ciudades.length ? d.ciudades : String(d.nombre || '').split(/\s*\+\s*/).filter(Boolean).map(n => ({ nombre: n, dias: '' }));
-    const filaCiudad = (key, ci, j) => `<div class=ciudad><span class=fl>${j === 0 ? '●' : '→'}</span><input name="o_${key}_cn" list=dl-destinos autocomplete=off value="${esc(ci.nombre || '')}" placeholder="${j === 0 ? 'Ciudad o país (ej. Barcelona)' : 'Otra ciudad'}" aria-label="Ciudad"><input name="o_${key}_cd" value="${ci.dias || ''}" placeholder="días" inputmode=numeric aria-label="Días (opcional)" class=dias></div>`;
+    const filaCiudad = (key, ci, j) => `<div class=ciudad><span class=fl>${j === 0 ? '●' : '→'}</span><input name="o_${key}_cn" autocomplete=off data-ac=1 value="${esc(ci.nombre || '')}" placeholder="${j === 0 ? 'Ciudad o país (ej. Barcelona)' : 'Otra ciudad'}" aria-label="Ciudad"><input name="o_${key}_cd" value="${ci.dias || ''}" placeholder="días" inputmode=numeric aria-label="Días (opcional)" class=dias></div>`;
     const tarjetaOpcion = (key, d, n) => `<div class=opcion data-key="${key}">${n > 1 ? '<div class=o-sep>O, SI NO…</div>' : ''}<div class=o-card><div class=o-head><span>OPCIÓN ${n}</span>${n > 1 ? `<label class=mut style="margin:0;font-weight:500"><input type=checkbox name="o_${key}_quitar" style="width:auto"> Sacar</label>` : ''}</div>
       <div class=ciudades>${(d ? ciudadesDe(d) : [{ nombre: '', dias: '' }]).map((ci, j) => filaCiudad(key, ci, j)).join('')}</div>
       <button type=button class=mas onclick="otraCiudad(this)">+ Otra ciudad en este viaje</button>
@@ -229,7 +229,17 @@ module.exports = function (app, { wrap, page, log, hace }) {
       <div style="grid-column:1/-1"${marca('destino')}><label>Destinos${ast('destino')} <span class=mut>(cada opción es una cotización)</span></label></div>
       <div id=opciones style="grid-column:1/-1;display:grid;gap:4px">${activos.length ? activos.map((d, i) => tarjetaOpcion(d.id, d, i + 1)).join('') : tarjetaOpcion('n0', null, 1)}</div>
       <button type=button id=btn-otra style="grid-column:1/-1" onclick="otraOpcion()">+ Agregar opción ${(activos.length || 1) + 1} <span class=mut style="font-weight:500">(si está eligiendo entre destinos)</span></button>
-      <datalist id=dl-destinos>${destinosConocidos.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+      <style>.ac-box{position:absolute;z-index:30;background:#fff;border:1px solid #CFD5DB;border-radius:8px;box-shadow:0 8px 24px rgba(31,58,77,.14);overflow:hidden;font-size:14px}.ac-box div{padding:8px 12px;cursor:pointer;color:var(--marino)}.ac-box div.on,.ac-box div:hover{background:#EEF4F8}.ac-box b{color:#2B5C7A}</style>
+      <script>(()=>{const L=${JSON.stringify(destinosConocidos).replace(/</g, '\\u003c')};const n=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();let box,inp,sel=-1;
+      const cerrar=()=>{box&&box.remove();box=null;sel=-1};
+      const elegir=v=>{inp.value=v;cerrar();inp.dispatchEvent(new Event('change',{bubbles:true}))};
+      document.addEventListener('input',e=>{const t=e.target;if(!t.matches||!t.matches('input[data-ac]'))return;inp=t;cerrar();const q=n(t.value.trim());if(!q)return;
+        const xs=L.filter(x=>n(x).startsWith(q)).concat(L.filter(x=>!n(x).startsWith(q)&&n(x).includes(q))).slice(0,7);if(!xs.length||(xs.length===1&&n(xs[0])===q))return;
+        const r=t.getBoundingClientRect();box=document.createElement('div');box.className='ac-box';box.style.cssText='left:'+(r.left+scrollX)+'px;top:'+(r.bottom+scrollY+4)+'px;width:'+r.width+'px';
+        box.innerHTML=xs.map(x=>{const i=n(x).indexOf(q);return '<div data-v="'+x.replace(/"/g,'&quot;')+'">'+x.slice(0,i)+'<b>'+x.slice(i,i+q.length)+'</b>'+x.slice(i+q.length)+'</div>'}).join('');
+        box.onmousedown=ev=>{const d=ev.target.closest('[data-v]');if(d){ev.preventDefault();elegir(d.dataset.v)}};document.body.appendChild(box)});
+      document.addEventListener('keydown',e=>{if(!box||e.target!==inp)return;const it=[...box.children];if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();sel=(sel+(e.key==='ArrowDown'?1:-1)+it.length)%it.length;it.forEach((d,i)=>d.classList.toggle('on',i===sel))}else if(e.key==='Enter'&&sel>=0){e.preventDefault();elegir(it[sel].dataset.v)}else if(e.key==='Escape')cerrar()});
+      document.addEventListener('focusout',e=>{if(e.target===inp)setTimeout(cerrar,120)});})()</script>
       <template id=tpl-ciudad>${filaCiudad('KEY', { nombre: '', dias: '' }, 1)}</template><template id=tpl-opcion>${tarjetaOpcion('KEY', null, 99)}</template>
       <script>function tipoFecha(r){const c=r.closest('.o-card'),flex=r.value==='flexible';c.querySelectorAll('.fijas').forEach(e=>e.classList.toggle('hidden',flex));c.querySelectorAll('.flex').forEach(e=>e.classList.toggle('hidden',!flex))}
       let nOp=0;function otraCiudad(b){const card=b.closest('.opcion'),k=card.dataset.key;b.previousElementSibling.insertAdjacentHTML('beforeend',document.getElementById('tpl-ciudad').innerHTML.replaceAll('KEY',k))}
