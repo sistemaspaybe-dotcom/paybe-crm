@@ -80,7 +80,7 @@ const filaCaso = c => `<tr class="${c.fase !== 'baja' && ['nueva', 'te_toca'].in
   <td style="min-width:150px"${!(c.dests || []).some(d => d && d.nombre) && !c.destino && !c.servicio ? ' class=sin-dest' : ''}>${chipsDestinos(c) || (c.destino ? `<span class=chip>${esc(c.destino)}</span>` : '<span class=mut>—</span>')}${c.servicio || c.cuantos ? `<div class=mut style="font-size:12px;margin-top:3px">${esc([c.servicio, c.cuantos].filter(Boolean).join(' · '))}</div>` : ''}</td>
   <td style="max-width:380px">${c.u_texto != null ? `<a href="/caso/${c.id}" style="color:inherit;text-decoration:none;display:block"><span class=mut style="font-size:13px">${c.u_entrante ? esc(String(c.nombre || '').split(' ')[0]) + ':' : 'Vos:'}</span> <span style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(String(c.u_texto).slice(0, 200))}</span></a>` : `<span class=mut>${esc(c.destino || c.servicio || '—')}</span>`}</td>
   <td style="min-width:180px">${queHago(c)}</td>
-  <td>${c.fase === 'baja' ? `<span class=chip style="background:#FBE4E7;color:#B84A53">✕ Perdido</span>` : `${chipFase(c.fase)}${esc(FASES[c.fase].etapas[c.etapa])}</span>`}</td><td class="mut">${fecha(c.actualizado)}</td><td style="text-align:right">${accionesFila(c)}</td></tr>`;
+  <td>${c.fase === 'baja' ? `<span class=chip style="background:#FBE4E7;color:#B84A53">✕ Perdido</span>${c.baja_etapa && FASES[c.baja_desde]?.etapas[c.baja_etapa] ? `<div class=mut style="font-size:12px;margin-top:3px">en ${esc(FASES[c.baja_desde].etapas[c.baja_etapa])}</div>` : ''}` : `${chipFase(c.fase)}${esc(FASES[c.fase].etapas[c.etapa])}</span>`}</td><td class="mut">${fecha(c.actualizado)}</td><td style="text-align:right">${accionesFila(c)}</td></tr>`;
 async function lista(req, res, fase, titulo, ruta) {
   const rows = await q(`select c.*, p.nombre,
     (select entrante from mensajes m where m.caso_id=c.id order by creado desc limit 1) ult_entrante,
@@ -88,7 +88,7 @@ async function lista(req, res, fase, titulo, ruta) {
     left join lateral (select m.canal, m.texto, m.entrante, m.creado from mensajes m where m.caso_id=c.id order by m.creado desc limit 1) u on true
     where c.fase=$1 order by c.actualizado desc`, [fase]);
   // perdidos de esta etapa del proceso (close lost); los "no es consulta" van a Filtrados, no acá
-  const perdidos = await q(`select c.*, p.nombre, null ult_entrante, false respondimos, null u_canal, null u_texto, null u_entrante, null u_creado,
+  const perdidos = await q(`select c.*, p.nombre, null ult_entrante, false respondimos, (select m.canal from mensajes m where m.caso_id=c.id order by m.creado desc limit 1) u_canal, null u_texto, null u_entrante, null u_creado,
     (select json_agg(json_build_object('nombre',d.nombre,'semaforo',d.semaforo,'estado',d.estado) order by d.id) from destinos d where d.caso_id=c.id and d.estado<>'descartado') dests, p.origen
     from casos c join personas p on p.id=c.persona_id where c.fase='baja' and c.baja_desde=$1 and coalesce(c.motivo_baja,'')<>'No es consulta' order by c.actualizado desc limit 300`, [fase]);
   const orden_ = req.query.orden === 'espera' ? 'espera' : 'nuevo', cuando = r => new Date(r.u_creado || r.actualizado).getTime();
@@ -231,7 +231,7 @@ app.post('/caso/:id/baja', wrap(async (req, res) => {
   const otro = String(req.body.otro || '').trim();
   if (req.body.motivo === 'Otro' && !otro) return res.redirect('/caso/' + c.id);
   if (req.body.motivo === 'Otro') req.body.motivo = 'Otro: ' + otro.slice(0, 200);
-  await q(`update casos set fase='baja', etapa='baja', baja_desde=$1, motivo_baja=$2, actualizado=now() where id=$3`, [c.fase, req.body.motivo, c.id]);
+  await q(`update casos set fase='baja', etapa='baja', baja_desde=$1, baja_etapa=$4, motivo_baja=$2, actualizado=now() where id=$3`, [c.fase, req.body.motivo, c.id, c.etapa]);
   await q('update avisos set hecho=true where caso_id=$1', [c.id]);
   await q(`update destinos set estado='descartado' where caso_id=$1 and estado not in ('eligio','no_eligio','descartado')`, [c.id]);
   await log(c.id, req.session.quien, `Perdido (${FASES[c.fase].nombre}): ${req.body.motivo}.`); res.redirect('/caso/' + c.id);
@@ -332,6 +332,7 @@ app.get('/dashboards', wrap(async (req, res) => {
   const f = await q(`select fase, etapa, count(*)::int n from casos where motivo_baja is distinct from 'No es consulta' group by 1,2`);
   const n = (fase, etapa) => f.filter(r => r.fase === fase && (!etapa || r.etapa === etapa)).reduce((s, r) => s + r.n, 0);
   const motivos = await q(`select motivo_baja m, baja_desde d, count(*)::int n from casos where fase='baja' and motivo_baja<>'No es consulta' group by 1,2 order by 3 desc`);
+  const dondeCaen = await q(`select baja_desde f, baja_etapa e, count(*)::int n from casos where fase='baja' and coalesce(motivo_baja,'')<>'No es consulta' group by 1,2 order by 3 desc`);
   const origen = await q(`select coalesce(p.origen,'—') o, count(*)::int n, count(*) filter (where c.fase='venta')::int ventas from casos c join personas p on p.id=c.persona_id group by 1 order by 2 desc`);
   const sem = await one(`select count(*) filter (where creado > now()-interval '7 days')::int consultas from casos`);
   const cot = await one(`select count(*)::int n, count(*) filter (where resultado='vendió')::int v from cotizaciones where mandada > current_date-7`);
@@ -339,7 +340,7 @@ app.get('/dashboards', wrap(async (req, res) => {
   page(req, res, 'Dashboards', `<h1>Dashboards</h1><p class=mut>Se arma solo con lo que registran en el CRM.</p>
   <div class="grid"><div class="card"><div class=mut>Consultas en 7 días</div><h1>${sem.consultas}</h1></div><div class="card"><div class=mut>Cotizaciones en 7 días</div><h1>${cot.n}</h1></div><div class="card"><div class=mut>Ventas en curso</div><h1>${n('venta')}</h1></div><div class="card"><div class=mut>Perdidos</div><h1>${n('baja')}</h1></div></div>
   <div class="card"><h2>Embudo: dónde se cae la gente</h2><table><tr><td>Leads</td><td>${n('lead')}</td></tr><tr><td>Oportunidades</td><td>${n('oportunidad')}</td></tr><tr><td>Clientes (vendidos)</td><td>${n('venta')}</td></tr><tr><td>Perdidos</td><td>${n('baja')} (${Math.round(100 * n('baja') / tot)}%)</td></tr></table></div>
-  <div class="grid"><div class="card"><h2>Por qué se pierden</h2><table>${motivos.map(m => `<tr><td>${esc(m.m)}</td><td class=mut>${esc(m.d)}</td><td>${m.n}</td></tr>`).join('') || '<tr><td class=mut>Todavía no hay perdidos.</td></tr>'}</table></div>
+  <div class="grid"><div class="card"><h2>En qué etapa se caen</h2><table>${dondeCaen.map(m => `<tr><td>${esc(FASES[m.f]?.nombre || m.f || '—')}</td><td>${esc(FASES[m.f]?.etapas[m.e] || (m.e ? m.e : 'sin registrar'))}</td><td>${m.n}</td></tr>`).join('') || '<tr><td class=mut>Todavía no hay perdidos.</td></tr>'}</table></div><div class="card"><h2>Por qué se pierden</h2><table>${motivos.map(m => `<tr><td>${esc(m.m)}</td><td class=mut>${esc(m.d)}</td><td>${m.n}</td></tr>`).join('') || '<tr><td class=mut>Todavía no hay perdidos.</td></tr>'}</table></div>
   <div class="card"><h2>Qué origen convierte</h2><table><tr><th>Origen</th><th>Consultas</th><th>Ventas</th></tr>${origen.map(o => `<tr><td>${esc(o.o)}</td><td>${o.n}</td><td>${o.ventas}</td></tr>`).join('')}</table></div></div>`, '/dashboards');
 }));
 
