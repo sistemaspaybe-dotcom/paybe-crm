@@ -19,7 +19,13 @@ async function canalDe(casoId, { auto = false } = {}) {
 // lo que manda el bot queda marcado, así no se confunde con lo que escribe el equipo a mano
 const marcarBot = mid => require('./db').q(`update mensajes set auto='bot' where mid=$1 and auto is null`, [mid]);
 // marca: 'crm' para los mensajes que manda el CRM con un botón (la propuesta): no cuentan como charla a mano del equipo
-async function enviar(casoId, texto, { auto = false, marca = null } = {}) {
+// un texto con líneas "———" sale como varios mensajes, uno por parte (ej. los datos de la seña en 3)
+async function enviar(casoId, texto, opts = {}) {
+  const partes = String(texto || '').split(/\s*\n———\n\s*/).map(x => x.trim()).filter(Boolean);
+  let r; for (const p of partes) r = await enviarUno(casoId, p, opts);
+  return r;
+}
+async function enviarUno(casoId, texto, { auto = false, marca = null } = {}) {
   const k = await canalDe(casoId, { auto });
   if (!k || !k.puede) throw new Error(k && !k.ventana ? `pasaron más de ${k.canal === 'instagram' && !auto ? '7 días' : '24 h'} desde su último mensaje por ${k.nombre}` : 'no hay un chat abierto para contestarle');
   const cuando = new Date();

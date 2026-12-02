@@ -364,7 +364,7 @@ async function mandarSena(casoId) {
   if (!c || !k) return;
   const M = await reglas.mensajes(), pct = k.sena_pct ?? 50, senaPP = Math.round(k.precio_pp * pct / 100);
   const personas = (Number(c.adultos) || 0) + (Number(c.menores) || 0) || String(c.cuantos || '').match(/\d+/g)?.reduce((a, x) => a + Number(x), 0) || 1;
-  const texto = reglas.completar(M.datos_sena, { nombre: reglas.primerNombre(c.nombre), destino: k.destino || k.viaje, sena: dinero(senaPP, k.moneda) + ' por persona', total_sena: dinero(senaPP * personas, k.moneda), sena_total: dinero(senaPP * personas, k.moneda), total_viaje: dinero(Math.round(k.precio_pp * personas), k.moneda), datos_cuenta: k.moneda === 'ARS' ? M.cuenta_pesos : M.cuenta_dolares, vence: k.valida_hasta ? reglas.diaMes(k.valida_hasta) : 'la fecha indicada' });
+  const texto = reglas.completar(M.datos_sena, { nombre: reglas.primerNombre(c.nombre), destino: k.destino || k.viaje, sena: dinero(senaPP, k.moneda) + ' por persona', total_sena: dinero(senaPP * personas, k.moneda), sena_total: dinero(senaPP * personas, k.moneda), total_viaje: dinero(Math.round(k.precio_pp * personas), k.moneda), datos_cuenta: '\n———\n' + (k.moneda === 'ARS' ? M.cuenta_pesos : M.cuenta_dolares) + '\n———\n', vence: k.valida_hasta ? reglas.diaMes(k.valida_hasta) : 'la fecha indicada' });
   if (await mandarAuto(c.id, texto, 'los datos para la seña')) {
     await q(`update casos set etapa='falta_sena', datos_sena_en=now(), sena_seguimiento_en=null, borrador=null, borrador_tipo=null, actualizado=now() where id=$1`, [c.id]);
     await q(`update avisos set hecho=true where caso_id=$1 and not hecho and texto ilike '%datos para la seña%'`, [c.id]);
