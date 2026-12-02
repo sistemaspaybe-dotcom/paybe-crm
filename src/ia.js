@@ -546,9 +546,8 @@ async function revisarSeguimientos() {
       and not exists (select 1 from actividad a where a.caso_id=c.id and (a.texto like '2.2%' or a.texto like 'Seguimiento%') and a.creada > k.enviada_en)`);
   for (const r of rs) {
     const texto = reglas.completar(M.seguimiento_propuesta, { nombre: reglas.primerNombre(r.nombre), destino: r.destino || 'tu viaje', vence: r.valida_hasta ? reglas.diaMes(r.valida_hasta) : 'la fecha de la propuesta' });
-    await q(`update casos set borrador=$1, borrador_tipo='cierre_propuesta', borrador_en=now() where id=$2`, [texto, r.id]);
-    await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [r.id, 'Propuesta sin respuesta: mandarle el último mensaje y se cierra']);
-    await anotar(r.id, '2.2 · 3 días sin respuesta a la propuesta: quedó armado el último mensaje. Al mandarlo, la consulta se cierra.');
+    await anotar(r.id, '2.2 · 3 días sin respuesta a la propuesta: se le manda el último mensaje y la consulta se cierra.');
+    await require('./respuestas').salirSolo(r.id, texto, 'cierre_propuesta', 'el último mensaje de la propuesta', 'Propuesta sin respuesta: mandarle el último mensaje y se cierra');
   }
   // 1.5 · 3 días desde que se le hicieron las preguntas, sin respuesta: queda armado el cierre
   const sin = await q(`select c.id, p.nombre, (select string_agg(nombre, ' y ' order by id) from destinos where caso_id=c.id and estado<>'descartado') destinos, c.destino
@@ -559,9 +558,8 @@ async function revisarSeguimientos() {
       and not exists (select 1 from actividad a where a.caso_id=c.id and a.texto like '1.5%' and a.creada > u.creado)`);
   for (const r of sin) {
     const texto = reglas.completar(M.cierre_consulta, { nombre: reglas.primerNombre(r.nombre), destino: r.destinos || r.destino || 'tu viaje' });
-    await q(`update casos set borrador=$1, borrador_tipo='cierre', borrador_en=now() where id=$2`, [texto, r.id]);
-    await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [r.id, 'No contestó en 3 días: mandarle el cierre']);
-    await anotar(r.id, '1.5 · Pasaron 3 días sin respuesta: quedó armado el mensaje de cierre. Al mandarlo, la consulta se cierra.');
+    await anotar(r.id, '1.5 · Pasaron 3 días sin respuesta: se le manda el cierre y la consulta se cierra.');
+    await require('./respuestas').salirSolo(r.id, texto, 'cierre', 'el cierre de la consulta', 'No contestó en 3 días: mandarle el cierre');
   }
 }
 
