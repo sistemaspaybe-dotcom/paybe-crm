@@ -49,7 +49,7 @@ const DEFAULTS = {
     prop_cierre: 'Entendemos, {nombre}. ¡Gracias por contarnos! 🙏 Cuando quieras volver a viajar, acá estamos.',
     cuenta_pesos: 'Te paso los datos para transferir (en pesos):\n• Alias: paybepesos\n• Titular: Kruger Brent SRL\n• Banco: Credicoop',
     cuenta_dolares: 'Te paso los datos para transferir (en dólares):\n• Alias: paybe.dolares\n• Titular: Kruger Brent SRL\n• Banco: Credicoop',
-    vence_manana: '¡Hola {nombre}! Te recuerdo que mañana vence la tarifa de {destino} (o antes, si se agota el stock). Si querés avanzar, hacé la transferencia de la seña y mandanos el comprobante por acá así reservamos todo 🙌',
+    vence_manana: '¡Hola {nombre}! Te recuerdo que mañana vence la tarifa de {destino} (o antes, si se agota el stock). Si querés avanzar, hacé la transferencia de la seña y mandanos el comprobante por acá así reservamos todo 🙌 Después de esa fecha los precios pueden cambiar y vamos a tener que recotizar.',
     checkin_ida: '¡Hola {nombre}! Ya estamos a {falta} de viajar a {destino} ✈️ Te pasamos tus tarjetas de embarque para el vuelo:\n{link}\nCualquier cosa nos decís. ¡Que tengas un buen viaje!',
     checkin_tramo: '¡Hola {nombre}! Te pasamos las tarjetas de embarque de tu próximo vuelo ({tramo}):\n{link}\nCualquier cosa nos decís. ¡Buen vuelo!',
     checkin_vuelta: '¡Hola {nombre}! Ya se acerca la fecha de vuelta. Te mandamos tus tarjetas de embarque:\n{link}\n¡Que tengan un buen regreso!',
@@ -100,6 +100,11 @@ async function migrar() {
     const b = await one("select valor from ajustes where clave='reglas_bases'");
     if (b) { const t = JSON.parse(b.valor); if (!/agotar stock/.test(t)) await guardar('bases', t.replace('en la propuesta.', 'en la propuesta o hasta agotar stock.')); }
     await q("insert into ajustes(clave,valor) values('migracion_mensajes_0112','1') on conflict do nothing");
+  }
+  if (!await one("select 1 from ajustes where clave='migracion_vence_0212'")) {
+    const m = { ...(await leer('mensajes')) };
+    if (m.vence_manana === '¡Hola {nombre}! Te recuerdo que mañana vence la tarifa de {destino} (o antes, si se agota el stock). Si querés avanzar, hacé la transferencia de la seña y mandanos el comprobante por acá así reservamos todo 🙌') { delete m.vence_manana; await guardar('mensajes', m); }
+    await q("insert into ajustes(clave,valor) values('migracion_vence_0212','1') on conflict do nothing");
   }
   // 2/12: los datos de la cuenta en bullets (si no se editaron en Ajustes, se toma el texto nuevo)
   if (!await one("select 1 from ajustes where clave='migracion_cuentas_0212'")) {
