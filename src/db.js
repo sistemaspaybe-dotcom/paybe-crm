@@ -134,6 +134,7 @@ alter table casos add column if not exists prop_paso text; -- respuesta a la pro
 alter table casos add column if not exists prop_cot int; -- la cotización de la que se está hablando
 alter table casos add column if not exists prop_ajustes text; -- los ajustes que pidió, en una lista
 alter table casos add column if not exists prop_vueltas int;
+alter table cotizaciones add column if not exists cambio text; -- qué cambio pidió el cliente para esta versión (corto)
 alter table casos add column if not exists prop_destino text; -- si los ajustes cambian el destino (ej. solo Tailandia), el nombre nuevo
 alter table destinos add column if not exists baja_motivo text; -- por qué no le interesó este destino (queda registrado)
 update mensajes set auto='crm' where auto is null and not entrante and texto like '%propuesta%/c/%'; -- la propuesta que manda el CRM no es charla a mano
@@ -231,6 +232,10 @@ async function migrar() {
   await q("insert into ajustes(clave,valor) values('migracion_etapas_v4', now()::text)");
 }
 async function limpiezas() {
+  if (!await one("select 1 from ajustes where clave='cambio_tronador_0212'")) try {
+    await q(`update cotizaciones set cambio='Solo Tailandia, sin Filipinas' where caso_id=72 and estado='borrador' and cambio is null and viaje='Tailandia'`);
+    await q("insert into ajustes(clave,valor) values('cambio_tronador_0212','1')");
+  } catch (e) { console.error('cambio Tronador:', e.message); }
   // 2/12, una sola vez: Tronador (prueba de Sofi) pasó a "solo Tailandia" y se había renombrado el destino.
   // Se deja "Tailandia + Filipinas" como estaba (con su v1) y Tailandia va como destino nuevo para cotizar.
   if (!await one("select 1 from ajustes where clave='tronador_tailandia_0212'")) try {
