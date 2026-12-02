@@ -1,7 +1,7 @@
 // Fases y etapas del CRM. Las etapas avanzan solas con lo que hace el equipo o el cliente.
 // Un lead termina Convertido (pasa a Oportunidad) o Perdido (baja con motivo).
 const FASES = {
-  lead: { nombre: 'Lead', etapas: { nuevo: 'Nuevo', preguntando: 'Preguntando', aguardando: 'Aguardando datos', para_cotizar: 'Para cotizar', cotizando: 'Cotizando', esperando: 'Esperando respuesta', recotizar: 'Recotizar' } },
+  lead: { nombre: 'Lead', etapas: { nuevo: 'Nuevo', preguntando: 'Preguntando', aguardando: 'Aguardando datos', confirmando: 'Confirmando', para_cotizar: 'Para cotizar', cotizando: 'Cotizando', esperando: 'Esperando respuesta', recotizar: 'Recotizar' } },
   oportunidad: { nombre: 'Oportunidad', etapas: { le_intereso: 'Le interesó', falta_sena: 'Falta la seña', sena_pagada: 'Seña pagada' } },
   venta: { nombre: 'Cliente', etapas: { pedir_docs: 'Pedir documentación', docs: 'Junta de documentos', reservando: 'Reservando', saldo: 'Saldo', previaje: 'Pre-viaje', checkin_ida: 'Check-in ida', viaja: 'Viajando', checkin_vuelta: 'Check-in vuelta', fin: 'Volvieron' } },
   baja: { nombre: 'Perdido', etapas: { baja: 'Perdido' } },
