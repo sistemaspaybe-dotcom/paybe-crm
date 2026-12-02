@@ -31,6 +31,7 @@ async function convertir(casoId, cotId, quien) {
   }
   await q(`update casos set fase='oportunidad', etapa='le_intereso', destino=$1, total=$2, borrador=null, borrador_tipo=null, prop_paso=null, prop_cot=null, prop_ajustes=null, actualizado=now() where id=$3`, [d?.nombre, k.precio_pp, c.id]);
   await log(c.id, quien, `Dijo que sí a ${d?.nombre} (v${k.version}). Lead Convertido: pasa a Oportunidad.`);
+  await require('./viaje').vuelosDeCotizacion(c.id).catch(e => console.error('Vuelos:', e.message));
   await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [c.id, 'Dijo que sí: mandarle los datos para la seña']);
   return d;
 }

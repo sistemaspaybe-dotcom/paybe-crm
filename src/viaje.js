@@ -11,6 +11,18 @@ const canales = require('./canales');
 const { esc } = require('./views');
 
 const TRAMOS = { ida: 'Ida', intermedio: 'Vuelo intermedio', vuelta: 'Vuelta' };
+// cuándo abre el check-in online de cada aerolínea (horas antes) y dónde se hace. Aproximado: se puede cambiar en cada vuelo
+const AEROLINEAS = [
+  [/aerol[ií]neas argentinas|\bAR\d/i, 'Aerolíneas Argentinas', 48, 'aerolineas.com.ar → Check-in'], [/latam|\bLA\d/i, 'LATAM', 48, 'latamairlines.com → Check-in'],
+  [/jet ?smart/i, 'JetSMART', 48, 'jetsmart.com → Check-in'], [/flybondi/i, 'Flybondi', 48, 'flybondi.com → Check-in'], [/\bgol\b/i, 'GOL', 48, 'voegol.com.br → Check-in'],
+  [/azul/i, 'Azul', 72, 'voeazul.com.br → Check-in'], [/copa/i, 'Copa', 24, 'copaair.com → Check-in'], [/avianca/i, 'Avianca', 48, 'avianca.com → Check-in'],
+  [/american/i, 'American Airlines', 24, 'aa.com → Check-in'], [/united/i, 'United', 24, 'united.com → Check-in'], [/delta/i, 'Delta', 24, 'delta.com → Check-in'],
+  [/iberia/i, 'Iberia', 24, 'iberia.com → Check-in'], [/air europa/i, 'Air Europa', 24, 'aireuropa.com → Check-in'], [/qatar/i, 'Qatar Airways', 48, 'qatarairways.com → Check-in online'],
+  [/emirates/i, 'Emirates', 48, 'emirates.com → Check-in online'], [/turkish/i, 'Turkish Airlines', 24, 'turkishairlines.com → Check-in'], [/lufthansa/i, 'Lufthansa', 24, 'lufthansa.com → Check-in'],
+  [/klm/i, 'KLM', 30, 'klm.com → Check-in'], [/air france/i, 'Air France', 30, 'airfrance.com → Check-in'], [/british/i, 'British Airways', 24, 'ba.com → Check-in'],
+  [/ethiopian/i, 'Ethiopian', 24, 'ethiopianairlines.com → Check-in'], [/singapore/i, 'Singapore Airlines', 48, 'singaporeair.com → Check-in'], [/air ?asia/i, 'AirAsia', 336, 'airasia.com → Check-in (abre 14 días antes)'],
+  [/thai/i, 'Thai Airways', 24, 'thaiairways.com → Check-in'], [/cathay/i, 'Cathay Pacific', 48, 'cathaypacific.com → Check-in'], [/aerom[eé]xico/i, 'Aeroméxico', 24, 'aeromexico.com → Check-in'], [/\bita\b/i, 'ITA Airways', 24, 'ita-airways.com → Check-in']];
+const aerolineaDe = t => { const a = AEROLINEAS.find(([re]) => re.test(String(t || ''))); return a ? { nombre: a[1], horas: a[2], web: a[3] } : null; };
 const anotar = (casoId, texto, quien = 'CRM') => q('insert into actividad(caso_id,quien,texto) values($1,$2,$3)', [casoId, quien, texto]);
 const base = () => require('./db').baseURL() || 'http://localhost:' + (process.env.PORT || 3000);
 const hoyAR = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
@@ -24,7 +36,7 @@ async function apellidos(casoId) {
   const ns = ps.length ? ps.map(p => p.nombre) : [(await one('select p.nombre from casos c join personas p on p.id=c.persona_id where c.id=$1', [casoId]))?.nombre];
   return ns.filter(Boolean).map(n => String(n).replace(/^@/, '').trim().split(/\s+/).slice(1).join(' ').toUpperCase() || String(n).toUpperCase()).join(', ');
 }
-const textoAlerta = v => `✈️ Check-in ${TRAMOS[v.tramo].toLowerCase()}: ${v.apellidos || '—'} · localizador ${v.localizador || '—'} · ${[v.aerolinea, v.numero].filter(Boolean).join(' ') || 'aerolínea sin cargar'} · sale ${cuando(v.sale)}`;
+const textoAlerta = v => `✈️ Check-in ${TRAMOS[v.tramo].toLowerCase()}${aerolineaDe(v.aerolinea) ? ' (' + aerolineaDe(v.aerolinea).web + ')' : ''}: ${v.apellidos || '—'} · localizador ${v.localizador || '—'} · ${[v.aerolinea, v.numero].filter(Boolean).join(' ') || 'aerolínea sin cargar'} · sale ${cuando(v.sale)}`;
 
 async function revisar() {
   const M = await reglas.mensajes();
@@ -86,6 +98,9 @@ async function tarjeta(c, chat) {
     const texto = reglas.completar(M[clave], { nombre: reglas.primerNombre(c.nombre), destino: c.destino || 'el viaje', falta: v.sale ? falta(v.sale) : 'poco', tramo: [v.aerolinea, v.numero].filter(Boolean).join(' ') || TRAMOS[v.tramo].toLowerCase(), link: `${base()}/t/${v.token}` });
     return `<div style="border:1px solid ${abierto ? '#B84A53' : '#F0E6E1'};border-width:${abierto ? 2 : 1}px;border-radius:12px;padding:12px;margin-top:10px">
       <div class=row style="justify-content:space-between;gap:8px;flex-wrap:wrap"><div><b>${TRAMOS[v.tramo]}</b> · ${esc([v.aerolinea, v.numero].filter(Boolean).join(' ') || 'aerolínea sin cargar')} · sale ${cuando(v.sale)}<div class=mut style="font-size:13px">Pasajeros: <b>${esc(v.apellidos || ap || '—')}</b> · Localizador: <b>${esc(v.localizador || '—')}</b> · el check-in abre ${v.horas || 48} h antes</div></div>${estado}</div>
+      ${aerolineaDe(v.aerolinea) ? `<div class=mut style="font-size:13px;margin-top:4px">🌐 ${esc(aerolineaDe(v.aerolinea).web)} · abre ${v.horas || 48} h antes</div>` : ''}
+      <details style="margin-top:6px"${v.sale && v.localizador ? '' : ' open'}><summary class=mut style="cursor:pointer;font-size:13px">${v.sale && v.localizador ? '✎ Editar' : '✎ Completar fecha, hora y localizador'}</summary>
+        <form method=post action=/vuelo/${v.id}/editar class="f" style="margin-top:6px"><div><label>Aerolínea</label><input name=aerolinea value="${esc(v.aerolinea || '')}"></div><div><label>N° de vuelo</label><input name=numero value="${esc(v.numero || '')}"></div><div><label>Localizador</label><input name=localizador value="${esc(v.localizador || '')}" style="text-transform:uppercase"></div><div><label>Sale (fecha y hora)</label><input type=datetime-local name=sale value="${v.sale ? new Date(new Date(v.sale).getTime() - 3 * 3600e3).toISOString().slice(0, 16) : ''}"></div><div><label>El check-in abre</label><select name=horas>${[...new Set([v.horas || 48, 12, 24, 30, 48, 72, 336])].map(h => `<option value=${h}${h === (v.horas || 48) ? ' selected' : ''}>${h === 336 ? '14 días' : h + ' h'} antes</option>`).join('')}</select></div><div style="align-self:end"><button class="p">Guardar</button></div></form></details>
       <div class=row style="gap:6px;margin-top:8px;flex-wrap:wrap">${tj.map(d => `<a class="chip ve" target=_blank rel=noopener href="/documento/${d.id}">🎫 ${esc(d.nombre)}</a>`).join('')}
         <form method=post action=/vuelo/${v.id}/tarjeta class=row style="gap:6px;flex-wrap:wrap"><input type=file accept="application/pdf,image/*" multiple style="max-width:240px" onchange="const fs=[...this.files],fm=this.form;if(!fs.length)return;if(fs.some(f=>f.size>10e6)){alert('Algún archivo pesa más de 10 MB');this.value='';return}Promise.all(fs.map(f=>new Promise(r=>{const x=new FileReader();x.onload=()=>r({n:f.name,t:f.type||'application/octet-stream',b:String(x.result).split(',')[1]});x.readAsDataURL(f)}))).then(a=>{fm.archivos.value=JSON.stringify(a);fm.submit()})"><input type=hidden name=archivos><span class=mut style="font-size:13px">Subí las tarjetas de embarque</span></form></div>
       ${v.hecho_en ? `<p class=mut style="margin-top:6px;font-size:13px">Hecho por ${esc(v.hecho_por || 'el equipo')} · ${cuando(v.hecho_en)}</p>` : `<form method=post action=/vuelo/${v.id}/hecho style="margin-top:8px"><textarea name=texto id=msg_v${v.id} rows=4>${esc(texto)}</textarea>
@@ -101,9 +116,38 @@ async function tarjeta(c, chat) {
       <div><label>Aerolínea</label><input name=aerolinea placeholder="Ej. Aerolíneas Argentinas"></div><div><label>N° de vuelo</label><input name=numero placeholder="Ej. AR1304"></div>
       <div><label>Localizador</label><input name=localizador value="${esc(reservaAerea?.codigo || '')}" placeholder="Ej. QXT7LM" style="text-transform:uppercase"></div>
       <div><label>Sale (fecha y hora)</label><input type=datetime-local name=sale required></div>
-      <div><label>El check-in abre</label><select name=horas><option value=48>48 h antes</option><option value=24>24 h antes</option><option value=12>12 h antes</option><option value=72>72 h antes</option></select></div>
+      <div><label>El check-in abre</label><select name=horas><option value="">Según la aerolínea</option><option value=48>48 h antes</option><option value=24>24 h antes</option><option value=12>12 h antes</option><option value=72>72 h antes</option></select></div>
       <div style="grid-column:1/-1"><label>Pasajeros (apellidos) <span class=mut>(si lo dejás vacío, salen de los pasajeros cargados)</span></label><input name=apellidos placeholder="${esc(ap)}"></div>
       <div style="align-self:end"><button class="p">+ Agregar vuelo</button></div></form></div>`;
+}
+
+// al convertirse: un vuelo por cada aéreo de la cotización aceptada (ida, los del medio y la vuelta), con la aerolínea si figura.
+// Sol completa fecha, hora y localizador cuando reserva; el check-in se avisa solo según la aerolínea.
+async function vuelosDeCotizacion(casoId) {
+  if (await one('select 1 from vuelos where caso_id=$1', [casoId])) return;
+  const k = await one(`select items from cotizaciones where caso_id=$1 and estado='aceptada' order by id desc limit 1`, [casoId]); if (!k) return;
+  const aereos = (k.items || []).filter(i => (i.uso || 'incluido') === 'incluido' && /a[ée]reo|vuelo|pasaje/i.test(`${i.item} ${i.detalle}`));
+  const ida = [], medio = [], vuelta = [];
+  const iv = i => /ida y vuelta|i\/v|round ?trip/i.test(`${i.item} ${i.detalle}`) || (aereos.length === 1 && !/solo ida|one ?way/i.test(`${i.item} ${i.detalle}`));
+  const hayIV = aereos.some(iv);
+  aereos.forEach((i, n) => {
+    const a = aerolineaDe(`${i.item || ''} ${i.detalle || ''} ${i.proveedor || ''}`);
+    if (iv(i)) { ida.push({ tramo: 'ida', a }); vuelta.push({ tramo: 'vuelta', a }); }
+    else if (!hayIV && n === 0) ida.push({ tramo: 'ida', a });
+    else if (!hayIV && n === aereos.length - 1) vuelta.push({ tramo: 'vuelta', a });
+    else medio.push({ tramo: 'intermedio', a });
+  });
+  const filas = [...ida, ...medio, ...vuelta];
+  for (const f of filas) await q(`insert into vuelos(caso_id,tramo,aerolinea,horas,token) values($1,$2,$3,$4,$5)`, [casoId, f.tramo, f.a?.nombre || null, f.a?.horas || 48, crypto.randomBytes(12).toString('hex')]);
+  if (filas.length) await anotar(casoId, `Se armaron ${filas.length} check-in${filas.length > 1 ? 's' : ''} con los vuelos de la cotización. Falta cargar fecha, hora y localizador cuando se reserve.`);
+}
+// columna derecha de la ficha: los check-ins como objeto (uno por vuelo) con su estado
+async function lista(c) {
+  const vs = await q('select * from vuelos where caso_id=$1 order by sale nulls last, id', [c.id]);
+  const ahora = Date.now();
+  const est = v => v.hecho_en ? ['✓ Hecho', 've'] : !v.sale ? ['Falta fecha', 'op'] : abre(v) <= ahora ? ['⚠️ Hacerlo ahora', 'op'] : ['Abre ' + cuando(abre(v)), ''];
+  return `<div class=card><div class=row style="justify-content:space-between"><h2 style="margin:0">🛫 Check-ins (${vs.filter(v => v.hecho_en).length}/${vs.length})</h2><a class=btn style="padding:4px 10px;font-size:12px" href="#vuelos">+ Agregar</a></div>
+    <div class=dlist>${vs.map(v => { const [t, k] = est(v); return `<a href="#vuelos"><span><b>${TRAMOS[v.tramo]}</b> · ${esc([v.aerolinea, v.numero].filter(Boolean).join(' ') || 'aerolínea sin cargar')}<div class=mut style="font-size:12px">${v.sale ? 'sale ' + cuando(v.sale) : 'sin fecha'}${v.localizador ? ' · ' + esc(v.localizador) : ''}</div></span><span class="chip ${k}" style="font-size:11px;white-space:nowrap">${t}</span></a>`; }).join('') || '<p class=mut style="margin-top:8px">Todavía no hay vuelos.</p>'}</div></div>`;
 }
 
 // en Inicio, arriba de todo: los check-in que hay que hacer
@@ -122,9 +166,19 @@ function rutas(app, { wrap, log }) {
     const b = req.body, c = await one('select id from casos where id=$1', [req.params.id]); if (!c) return res.status(404).send('No existe');
     const sale = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(b.sale || '') ? b.sale.slice(0, 16) + ':00-03:00' : null;
     const v = await one(`insert into vuelos(caso_id,tramo,aerolinea,numero,localizador,sale,horas,apellidos,token) values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *`,
-      [c.id, TRAMOS[b.tramo] ? b.tramo : 'ida', String(b.aerolinea || '').trim() || null, String(b.numero || '').trim().toUpperCase() || null, String(b.localizador || '').trim().toUpperCase() || null, sale, [12, 24, 48, 72].includes(Number(b.horas)) ? Number(b.horas) : 48, String(b.apellidos || '').trim().toUpperCase() || null, crypto.randomBytes(10).toString('hex')]);
+      [c.id, TRAMOS[b.tramo] ? b.tramo : 'ida', String(b.aerolinea || '').trim() || null, String(b.numero || '').trim().toUpperCase() || null, String(b.localizador || '').trim().toUpperCase() || null, sale, [12, 24, 48, 72].includes(Number(b.horas)) ? Number(b.horas) : aerolineaDe(b.aerolinea + ' ' + b.numero)?.horas || 48, String(b.apellidos || '').trim().toUpperCase() || null, crypto.randomBytes(10).toString('hex')]);
     await log(c.id, req.session.quien, `Vuelo cargado (${TRAMOS[v.tramo].toLowerCase()}): ${[v.aerolinea, v.numero].filter(Boolean).join(' ')} · ${cuando(v.sale)}.`);
     res.redirect(`/caso/${c.id}#vuelos`);
+  }));
+  app.post('/vuelo/:id/editar', wrap(async (req, res) => {
+    const b = req.body, v0 = await one('select * from vuelos where id=$1', [req.params.id]); if (!v0) return res.redirect('back');
+    const sale = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(b.sale || '') ? b.sale.slice(0, 16) + ':00-03:00' : null;
+    const aer = String(b.aerolinea || '').trim() || null, cambiaAer = aer !== v0.aerolinea;
+    const horas = cambiaAer && aerolineaDe(aer) ? aerolineaDe(aer).horas : Number(b.horas) || v0.horas || 48;
+    await q(`update vuelos set aerolinea=$2, numero=$3, localizador=$4, sale=coalesce($5, sale), horas=$6, aviso_en=case when $5::timestamptz is distinct from sale then null else aviso_en end where id=$1`,
+      [v0.id, aer, String(b.numero || '').trim().toUpperCase() || null, String(b.localizador || '').trim().toUpperCase() || null, sale, horas]);
+    await log(v0.caso_id, req.session.quien, `Vuelo actualizado (${TRAMOS[v0.tramo].toLowerCase()}): ${[aer, b.numero].filter(Boolean).join(' ')}${sale ? ' · ' + cuando(sale) : ''}.`);
+    res.redirect(`/caso/${v0.caso_id}#vuelos`);
   }));
   app.post('/vuelo/:id/borrar', wrap(async (req, res) => {
     const v = await one('delete from vuelos where id=$1 returning *', [req.params.id]); if (!v) return res.redirect('back');
@@ -193,4 +247,4 @@ async function gracias(c) {
     : `<h1>¡Gracias, ${esc(reglas.primerNombre(c.nombre))}!</h1><p>${esc(M.encuesta_mala)}</p>`);
 }
 
-module.exports = { revisar, tarjeta, bloqueInicio, rutas, publica, TRAMOS };
+module.exports = { vuelosDeCotizacion, lista, aerolineaDe, revisar, tarjeta, bloqueInicio, rutas, publica, TRAMOS };

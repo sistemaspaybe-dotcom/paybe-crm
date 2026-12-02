@@ -236,6 +236,10 @@ async function migrar() {
   await q("insert into ajustes(clave,valor) values('migracion_etapas_v4', now()::text)");
 }
 async function limpiezas() {
+  if (!await one("select 1 from ajustes where clave='vuelos_tronador_0212'")) try {
+    if (await one(`select 1 from casos where id=72 and fase in ('oportunidad','venta')`)) await require('./viaje').vuelosDeCotizacion(72);
+    await q("insert into ajustes(clave,valor) values('vuelos_tronador_0212','1')");
+  } catch (e) { console.error('vuelos Tronador:', e.message); }
   // prueba de Sofi (2/12): Tronador vuelve a Falta la seña para probar mandar el comprobante por el chat
   if (!await one("select 1 from ajustes where clave='tronador_falta_sena_0212'")) try {
     const c = await one(`select c.* from casos c join personas p on p.id=c.persona_id where c.id=72 and p.nombre='Tronador' and c.fase='baja'`);
