@@ -369,6 +369,9 @@ app.post('/instagram/sincronizar', wrap(async (req, res) => {
 
 app.use((e, req, res, next) => { console.error(e); res.status(500).send('Algo salió mal. Probá de nuevo.'); });
 const port = process.env.PORT || 3000;
-db.init().then(reglas.migrar).then(conv.limpiarViejos).then(() => app.listen(port, () => { console.log('Paybe CRM en el puerto ' + port); registro.como('instagram', () => ig.iniciar().catch(e => console.error('Instagram:', e.message)))(); registro.como('whatsapp', () => wa.iniciar().catch(e => console.error('WhatsApp:', e.message)))();
+db.init().then(reglas.migrar).then(conv.limpiarViejos).then(() => { const srv = app.listen(port, () => { console.log('Paybe CRM en el puerto ' + port); registro.como('instagram', () => ig.iniciar().catch(e => console.error('Instagram:', e.message)))(); registro.como('whatsapp', () => wa.iniciar().catch(e => console.error('WhatsApp:', e.message)))();
   const tarea = registro.como('automático', () => ia.revisarRecordatorios().then(ia.revisarSeguimientos).then(despues.revisar).catch(e => console.error('Recordatorios:', e.message)));
-  setTimeout(tarea, 30e3); setInterval(tarea, 5 * 60e3).unref(); })).catch(e => { console.error(e); process.exit(1); });
+  setTimeout(tarea, 30e3); setInterval(tarea, 5 * 60e3).unref(); });
+  // al subir una versión nueva, Railway apaga esta: se deja de aceptar pedidos y se terminan los que están en curso
+  process.once('SIGTERM', () => { console.log('Apagando: termino lo que está en curso…'); srv.close(() => process.exit(0)); setTimeout(() => process.exit(0), 9000).unref(); });
+}).catch(e => { console.error(e); process.exit(1); });

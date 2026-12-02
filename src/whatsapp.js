@@ -99,15 +99,18 @@ function textoDe(m) {
   const cap = m[m.type]?.caption;
   return `[${ADJ[m.type] || 'adjunto'}]${cap ? ' ' + cap : ''}`;
 }
+// el mensaje se guarda ANTES de contestarle 200 a YCloud: si el CRM se reinicia justo (una subida), YCloud no recibe
+// el 200 y lo vuelve a mandar (a los 10 s, 30 s, 5 min…). Los repetidos no se duplican (se reconocen por su id).
+const enColaEsperando = f => new Promise(r => enCola(async () => { try { await f(); r(true); } catch (e) { anotarError(e); r(false); } }));
 async function recibir(req, res) {
   if (STAGING) return res.sendStatus(503);
   if (!firmaOk(req, await ajuste('wa_secreto'))) return res.sendStatus(401);
-  res.sendStatus(200);
   const ev = req.body || {};
   guardar('wa_ultimo_aviso', new Date().toISOString()).catch(() => {});
+  let tarea = null;
   if (ev.type === 'whatsapp.inbound_message.received' && ev.whatsappInboundMessage) {
     const m = ev.whatsappInboundMessage;
-    enCola(async () => {
+    tarea = enColaEsperando(async () => {
       await registrar({ tel: m.from, nombre: m.customerProfile?.name, mid: m.wamid || m.id, entrante: true, texto: textoDe(m), cuando: new Date(m.sendTime || ev.createTime || Date.now()) });
       const media = ['image', 'document'].includes(m.type) && m[m.type];
       if (media?.link) require('./documentos').recibido({ mid: m.wamid || m.id, mime: media.mime_type, nombre: media.filename,
@@ -115,8 +118,11 @@ async function recibir(req, res) {
     });
   } else if (ev.type === 'whatsapp.smb.message.echoes' && ev.whatsappMessage) { // Sol contestó desde el celular
     const m = ev.whatsappMessage;
-    enCola(() => registrar({ tel: m.to, mid: m.wamid || m.id, entrante: false, texto: textoDe(m), cuando: new Date(m.sendTime || m.createTime || ev.createTime || Date.now()) }));
+    tarea = enColaEsperando(() => registrar({ tel: m.to, mid: m.wamid || m.id, entrante: false, texto: textoDe(m), cuando: new Date(m.sendTime || m.createTime || ev.createTime || Date.now()) }));
   }
+  // si tarda (cola larga), se contesta igual a los 8 s: ya está en la cola y no se pierde salvo un reinicio en ese momento
+  const ok = tarea ? await Promise.race([tarea, new Promise(r => setTimeout(() => r(true), 8000))]) : true;
+  res.sendStatus(ok ? 200 : 500);
 }
 
 // ---- al arrancar: el CRM se anota solo como webhook en YCloud ----
