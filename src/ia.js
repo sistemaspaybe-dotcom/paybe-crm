@@ -315,13 +315,11 @@ ${hilo.slice(-6000)}
   // respuestas a lo que le preguntamos
   if (paso === 'confirma_si' && kPaso && d.confirma === true && d.tipo !== 'ajustes') {
     await resp.convertir(c.id, kPaso.id, 'IA');
-    await decir(reglas.completar(M.prop_si_ok, { nombre, viaje: nombreK(kPaso) }), 'prop_si_ok', 'la confirmación', {});
-    return;
+    return mandarSena(c.id);
   }
   if (paso === 'cual' && kDe(d.cotizacion) && d.tipo !== 'ajustes' && d.tipo !== 'no_interesa') {
     const kk = kDe(d.cotizacion); await resp.convertir(c.id, kk.id, 'IA');
-    await decir(reglas.completar(M.prop_si_ok, { nombre, viaje: nombreK(kk) }), 'prop_si_ok', 'la confirmación', {});
-    return;
+    return mandarSena(c.id);
   }
   if (paso === 'confirma_ajustes' && kPaso && d.confirma === true) {
     await resp.reabrir(c.id, kPaso.id, 'IA', { nota: c.prop_ajustes, destino: c.prop_destino, accion: c.prop_accion });
@@ -356,6 +354,22 @@ ${hilo.slice(-6000)}
     return;
   }
   if (d.tipo === 'pregunta') { await anotar(c.id, 'Preguntó algo sobre la propuesta: te toca responder.'); return; }
+}
+
+// 3.1 · confirmó: le sale directo cómo se paga y los datos para la seña (sin "en un ratito"); pasa a Falta la seña
+async function mandarSena(casoId) {
+  const { dinero } = require('./views');
+  const c = await one('select c.*, p.nombre from casos c join personas p on p.id=c.persona_id where c.id=$1', [casoId]);
+  const k = await one(`select k.*, d.nombre destino from cotizaciones k left join destinos d on d.id=k.destino_id where k.caso_id=$1 and k.estado='aceptada' order by k.id desc limit 1`, [casoId]);
+  if (!c || !k) return;
+  const M = await reglas.mensajes(), pct = k.sena_pct ?? 50, senaPP = Math.round(k.precio_pp * pct / 100);
+  const personas = (Number(c.adultos) || 0) + (Number(c.menores) || 0) || String(c.cuantos || '').match(/\d+/g)?.reduce((a, x) => a + Number(x), 0) || 1;
+  const texto = reglas.completar(M.datos_sena, { nombre: reglas.primerNombre(c.nombre), destino: k.destino || k.viaje, sena: dinero(senaPP, k.moneda) + ' por persona', total_sena: dinero(senaPP * personas, k.moneda), sena_total: dinero(senaPP * personas, k.moneda), total_viaje: dinero(Math.round(k.precio_pp * personas), k.moneda), datos_cuenta: k.moneda === 'ARS' ? M.cuenta_pesos : M.cuenta_dolares, vence: k.valida_hasta ? reglas.diaMes(k.valida_hasta) : 'la fecha indicada' });
+  if (await mandarAuto(c.id, texto, 'los datos para la seña')) {
+    await q(`update casos set etapa='falta_sena', datos_sena_en=now(), sena_seguimiento_en=null, borrador=null, borrador_tipo=null, actualizado=now() where id=$1`, [c.id]);
+    await q(`update avisos set hecho=true where caso_id=$1 and not hecho and texto ilike '%datos para la seña%'`, [c.id]);
+    await anotar(c.id, '3.1 · Confirmó: se le mandaron solos los datos para la seña. Pasa a Falta la seña.');
+  } else await anotar(c.id, 'Confirmó: los datos para la seña quedaron armados en la ficha para mandarlos.');
 }
 
 // repaso de todo lo que incluye, sacado de la cotización y la ficha (no lo inventa la IA)
