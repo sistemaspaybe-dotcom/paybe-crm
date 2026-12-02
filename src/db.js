@@ -134,6 +134,8 @@ alter table casos add column if not exists prop_paso text; -- respuesta a la pro
 alter table casos add column if not exists prop_cot int; -- la cotización de la que se está hablando
 alter table casos add column if not exists prop_ajustes text; -- los ajustes que pidió, en una lista
 alter table casos add column if not exists prop_vueltas int;
+alter table cotizaciones add column if not exists sale date; -- fechas del viaje cotizado (si eran flexibles, las elige Paybe al cotizar)
+alter table cotizaciones add column if not exists vuelve date;
 alter table documentos add column if not exists legible boolean; -- la IA dice si se lee bien
 alter table casos add column if not exists docs_pedidos_en timestamptz;
 alter table casos add column if not exists docs_ok_en timestamptz;
@@ -236,6 +238,12 @@ async function migrar() {
   await q("insert into ajustes(clave,valor) values('migracion_etapas_v4', now()::text)");
 }
 async function limpiezas() {
+  // el total de la venta es el del viaje (precio por persona × los que viajan), no el por persona
+  if (!await one("select 1 from ajustes where clave='total_viaje_0212'")) try {
+    await q(`update casos c set total = round(k.precio_pp * greatest(coalesce(c.adultos,0) + coalesce(c.menores,0), 1))
+      from cotizaciones k where k.caso_id=c.id and k.estado='aceptada' and c.fase in ('oportunidad','venta') and c.total = k.precio_pp`);
+    await q("insert into ajustes(clave,valor) values('total_viaje_0212','1')");
+  } catch (e) { console.error('total viaje:', e.message); }
   if (!await one("select 1 from ajustes where clave='vuelos_tronador_0212'")) try {
     if (await one(`select 1 from casos where id=72 and fase in ('oportunidad','venta')`)) await require('./viaje').vuelosDeCotizacion(72);
     await q("insert into ajustes(clave,valor) values('vuelos_tronador_0212','1')");
