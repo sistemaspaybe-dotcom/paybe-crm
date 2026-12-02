@@ -44,6 +44,7 @@ const CSS = `<style>
 .pill::before{content:'';width:9px;height:9px;border-radius:50%;background:var(--c);flex:none;align-self:center}.pill b{font-weight:800}.pill.cero{opacity:.45}
 .pill:hover{background:color-mix(in srgb,var(--c) 20%,#fff)}
 .pill{font-size:14px}
+.porfase{display:flex;gap:6px;margin-top:14px;padding-top:12px;border-top:1px solid #F0E6E1;flex-wrap:wrap}.porfase a{flex:1;min-width:0;overflow-wrap:anywhere;text-align:center;padding:8px 6px;border-radius:10px;background:#F7F1EE;color:#1F3A4D;font-size:13px;font-weight:700;text-decoration:none}.porfase a b{display:block;font-size:20px}.porfase a.cero{opacity:.45}.porfase a:hover{background:#F0E4DF}
 @media (max-width:900px){.anillos{grid-template-columns:1fr}.an .cuerpo{grid-template-columns:110px 1fr;gap:14px}.an{padding:16px}.dona{width:110px;height:110px}.dona .cen b{font-size:28px}.dona .cen span{font-size:11px;margin-top:2px}.pill{font-size:13px;padding:6px 10px}}
 @media (max-width:900px){.kpis{grid-template-columns:repeat(2,1fr)}.cols,.dos{grid-template-columns:1fr}.embudo{overflow-x:auto;padding-bottom:4px}.embudo a{flex:0 0 76px;font-size:11px}.fases{display:none}.kpi .n{font-size:28px}}
 </style>`;
@@ -59,15 +60,18 @@ const COLOR = { lead: ['#E3EEF5', '#2B5C7A'], oportunidad: ['#FBE9E6', '#B84A53'
 const RUTA = { lead: '/leads', oportunidad: '/oportunidades', venta: '/ventas' };
 
 // anillo con un tramo por cada estado, y el total en el centro
-function dona(segs, centro, etiqueta) {
+function dona(segs, centro, etiqueta, href) {
   segs = segs.filter(x => !x.fuera);
   const r = 62, C = 2 * Math.PI * r, tot = segs.reduce((a, x) => a + x.n, 0), gap = segs.filter(x => x.n).length > 1 ? 4 : 0;
   let off = 0;
   const arcos = tot ? segs.filter(x => x.n).map(x => { const l = C * x.n / tot; const a = `<circle cx=75 cy=75 r=${r} fill=none stroke="${x.c}" stroke-width="24" stroke-dasharray="${Math.max(l - gap, 1)} ${C}" stroke-dashoffset="${-off}"/>`; off += l; return a; }).join('') : '';
-  return `<div class="dona"><svg viewBox="0 0 150 150" width=150 height=150><circle cx=75 cy=75 r=${r} fill=none stroke="#F3ECE9" stroke-width="24"/>${arcos}</svg><div class="cen"><b>${centro}</b><span>${etiqueta}</span></div></div>`;
+  return `<a class="dona" href="${href || '#'}" title="Ver todos" style="color:inherit;text-decoration:none"><svg viewBox="0 0 150 150" width=150 height=150><circle cx=75 cy=75 r=${r} fill=none stroke="#F3ECE9" stroke-width="24"/>${arcos}</svg><div class="cen"><b>${centro}</b><span>${etiqueta}</span></div></a>`;
 }
 const pills = (segs, href) => `<div class="pills">${segs.map(x => `<a class="pill ${x.n ? '' : 'cero'}" style="--c:${x.c}" href="${x.href || href}"><b>${x.n}</b> ${x.t}</a>`).join('')}</div>`;
-const tarjeta = (color, ico, titulo, bajada, segs, centro, etiqueta, href) => `<section class="an" style="--c:${color}"><div class="tit"><span class="ico">${ico}</span><h2>${titulo}</h2></div><p class="bajada">${bajada}</p><div class="cuerpo">${dona(segs, centro, etiqueta)}${pills(segs, href)}</div></section>`;
+const tarjeta = (color, ico, titulo, bajada, segs, centro, etiqueta, href, extra = '') => `<section class="an" style="--c:${color}"><div class="tit"><span class="ico">${ico}</span><h2>${titulo}</h2></div><p class="bajada">${bajada}</p><div class="cuerpo">${dona(segs, centro, etiqueta, href)}${pills(segs, href)}</div>${extra}</section>`;
+// chats sin contestar según dónde está la persona: lead, oportunidad, venta o todavía sin consulta
+const FASE_CHAT = { lead: ['Leads', '/leads?ver=toca'], oportunidad: ['Oportunidades', '/oportunidades?ver=toca'], venta: ['Ventas', '/ventas?ver=toca'], '': ['Sin consulta', '#contestar'] };
+const porFaseChats = chats => `<div class="porfase">${Object.entries(FASE_CHAT).map(([k, [t, h]]) => { const n = chats.filter(m => (m.fase || '') === k).length; return n || k !== '' ? `<a href="${h}" class="${n ? '' : 'cero'}"><b>${n}</b>${t}</a>` : ''; }).join('')}</div>`;
 
 module.exports = (app, { wrap, page }) => {
   app.get('/', wrap(async (req, res) => {
@@ -114,7 +118,7 @@ module.exports = (app, { wrap, page }) => {
       ${tarjeta(R, '💬', 'Chats', 'Mensajes de clientes que esperan respuesta', [
         { n: mChats.filter(x => x > 1440).length, t: 'esperan hace más de 1 día', c: R },
         { n: mChats.filter(x => x > 120 && x <= 1440).length, t: 'esperan hace más de 2 h', c: A },
-        { n: mChats.filter(x => x <= 120).length, t: 'recién llegados', c: AZ }], chats.length, 'sin contestar', '#contestar')}
+        { n: mChats.filter(x => x <= 120).length, t: 'recién llegados', c: AZ }], chats.length, 'sin contestar', '#contestar', porFaseChats(chats))}
       ${tarjeta(AZ, '✈️', 'Cotizaciones', 'Lo que hay que cotizar o mandarle al cliente', [
         { n: cotizar.filter(c => c.borrador).length, t: 'mensajes listos para mandar', c: R },
         { n: cotizar.filter(c => !c.borrador && c.etapa === 'para_cotizar').length, t: 'para cotizar', c: AZ },
@@ -133,9 +137,10 @@ module.exports = (app, { wrap, page }) => {
     </div>`;
 
     // ---- columna 1: contestar ----
-    const colChats = chats.map(m => `<div class="it"><div class="top"><b>${conv.icono(m.canal)} ${esc(m.nombre)}</b>${tiempo(m.ult_en)}</div>
+    const itChat = m => `<div class="it"><div class="top"><b>${conv.icono(m.canal)} ${esc(m.nombre)}</b>${tiempo(m.ult_en)}</div>
       <div class="txt">“${esc((m.ult_texto || '').slice(0, 160))}”</div>
-      <div class="acc"><a class="btn p" href="${m.caso_id ? '/caso/' + m.caso_id + '#chat' : '/leads'}">Responder</a></div></div>`).join('');
+      <div class="acc"><a class="btn p" href="${m.caso_id ? '/caso/' + m.caso_id + '#chat' : '/leads'}">Responder</a></div></div>`;
+    const colChats = Object.entries(FASE_CHAT).map(([k, [t]]) => { const xs = chats.filter(m => (m.fase || '') === k); return xs.length ? `<div class="sub">${t} · ${xs.length}</div>${xs.map(itChat).join('')}` : ''; }).join('');
 
     // ---- columna 2: cotizar (primero los mensajes armados para mandar) ----
     const paraCotizar = d => (d || []).find(x => ['pendiente', 'semaforo', 'cotizando'].includes(x.estado));
