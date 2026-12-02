@@ -43,7 +43,7 @@ const totales = items => {
 
 // subpestañas (como las de Salesforce): la ficha del lead y cada cotización abierta, siempre visibles arriba
 const subtabs = (c, ds, cots, activo) => {
-  const tabs = [`<a class="st${activo === 'ficha' ? ' on' : ''}" href="/caso/${c.id}">👤 Ficha ${{ lead: 'del lead', oportunidad: 'de la oportunidad', venta: 'de la venta', baja: 'del perdido' }[c.fase] || ''}</a>`];
+  const tabs = [`<a class="st${activo === 'ficha' ? ' on' : ''}" href="/caso/${c.id}">👤 Ficha ${{ lead: 'del lead', oportunidad: 'de la oportunidad', venta: 'del cliente', baja: 'del perdido' }[c.fase] || ''}</a>`];
   for (const d of ds) {
     const ks = cots.filter(k => k.destino_id === d.id);
     const b = ks.find(k => k.estado === 'borrador'), m = [...ks].reverse().find(k => k.estado !== 'borrador' && k.estado !== 'reemplazada' && k.token);
@@ -103,8 +103,8 @@ module.exports = function (app, { wrap, page, log, hace }) {
       esperando: 'Se le mandó la propuesta y esperamos su respuesta (sí, ajustes o no).',
       recotizar: 'Dijo que sí, pero cambió el precio: hay que cargar la tarifa nueva y mandarla.',
       convertido: 'Dijo que sí: pasa a Oportunidad. Se hace con "Dijo que sí" en "¿Qué contestó?", eligiendo la cotización.',
-      le_intereso: 'Dijo que sí: hay que mandarle los datos para la seña.', falta_sena: 'Se le mandaron los datos y falta que pague la seña.', sena_pagada: 'Pagó la seña: pasar a Venta.',
-      pedir_docs: 'Pasó a Venta: hay que pedirles los datos y la documentación de cada pasajero (un solo mensaje con todo).',
+      le_intereso: 'Dijo que sí: hay que mandarle los datos para la seña.', falta_sena: 'Se le mandaron los datos y falta que pague la seña.', sena_pagada: 'Pagó la seña: pasar a Clientes.',
+      pedir_docs: 'Pasó a Clientes: hay que pedirles los datos y la documentación de cada pasajero (un solo mensaje con todo).',
       docs: 'Se les pidió la documentación: cargá cada pasajero y subí sus documentos a medida que llegan.',
       reservando: 'Con los documentos listos, hay que reservar todo lo incluido (aéreos, hoteles, traslados) y anotar cada código.', saldo: 'Falta que pague el saldo (hasta 30 días antes de salir).', previaje: 'Todo pago: cargá los vuelos (con localizador) para que avise cuándo hacer cada check-in.', checkin_ida: 'Se abrió el check-in de ida: hacelo y mandale las tarjetas de embarque.', viaja: 'Están de viaje. El día 3-4 queda armado el mensaje para preguntarles cómo va.', checkin_vuelta: 'Se abrió el check-in de vuelta: hacelo y mandale las tarjetas.', fin: 'Volvieron: a los 3 días queda armada la encuesta.',
     };

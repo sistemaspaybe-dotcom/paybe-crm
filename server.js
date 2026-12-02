@@ -98,7 +98,7 @@ async function lista(req, res, fase, titulo, ruta) {
   // qué es cada etapa y qué hay que hacer, corto, abajo del nombre
   const QUE_ES = { todos: 'Todas las consultas abiertas',
     nuevo: 'Escribió y nadie le contestó → contestale', preguntando: 'Las preguntas están armadas → mandalas', aguardando: 'Le pedimos los datos para cotizar → esperamos que conteste', para_cotizar: 'El cliente nos pasó toda la información → hacé la cotización', cotizando: 'Armando la propuesta → terminala y mandala', esperando: 'Propuesta mandada → esperamos su respuesta', recotizar: 'Pidió cambios → armá otra versión',
-    le_intereso: 'Dijo que sí → mandale cómo pagar la seña', falta_sena: 'Esperando la seña → cargala cuando llegue', sena_pagada: 'Pagó la seña → pasalo a Venta',
+    le_intereso: 'Dijo que sí → mandale cómo pagar la seña', falta_sena: 'Esperando la seña → cargala cuando llegue', sena_pagada: 'Pagó la seña → pasalo a Clientes',
     pedir_docs: 'Pedile la documentación de los pasajeros', docs: 'Juntá los documentos de cada pasajero', reservando: 'Reservá todo y anotá los códigos', saldo: 'Esperando el saldo → cargalo cuando llegue', previaje: 'Cargá los vuelos y mandale vouchers y detalles', checkin_ida: 'Hacé el check-in de ida y mandale las tarjetas', viaja: 'Está de viaje (el día 3-4 le preguntamos cómo va)', checkin_vuelta: 'Hacé el check-in de vuelta y mandale las tarjetas', fin: 'Volvió → a los 3 días va la encuesta' };
   const desc = k => QUE_ES[k] ? `<small>${esc(QUE_ES[k])}</small>` : '';
   // las etapas como en la ficha, con cuántos hay en cada una; tocar una filtra la lista
@@ -144,7 +144,8 @@ app.post('/leads/revisar', wrap(async (req, res) => {
 }));
 app.get('/leads', wrap((req, res) => lista(req, res, 'lead', 'Leads', '/leads')));
 app.get('/oportunidades', wrap((req, res) => lista(req, res, 'oportunidad', 'Oportunidades', '/oportunidades')));
-app.get('/ventas', wrap((req, res) => lista(req, res, 'venta', 'Ventas', '/ventas')));
+app.get('/ventas', wrap((req, res) => lista(req, res, 'venta', 'Clientes', '/ventas')));
+app.get('/clientes', (req, res) => res.redirect('/ventas' + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '')));
 
 // ---- inicio ----
 require('./src/inicio')(app, { wrap, page });
@@ -296,7 +297,7 @@ app.get('/dashboards', wrap(async (req, res) => {
   const tot = n('lead') + n('oportunidad') + n('venta') + n('baja') || 1;
   page(req, res, 'Dashboards', `<h1>Dashboards</h1><p class=mut>Se arma solo con lo que registran en el CRM.</p>
   <div class="grid"><div class="card"><div class=mut>Consultas en 7 días</div><h1>${sem.consultas}</h1></div><div class="card"><div class=mut>Cotizaciones en 7 días</div><h1>${cot.n}</h1></div><div class="card"><div class=mut>Ventas en curso</div><h1>${n('venta')}</h1></div><div class="card"><div class=mut>Perdidos</div><h1>${n('baja')}</h1></div></div>
-  <div class="card"><h2>Embudo: dónde se cae la gente</h2><table><tr><td>Leads</td><td>${n('lead')}</td></tr><tr><td>Oportunidades</td><td>${n('oportunidad')}</td></tr><tr><td>Ventas</td><td>${n('venta')}</td></tr><tr><td>Perdidos</td><td>${n('baja')} (${Math.round(100 * n('baja') / tot)}%)</td></tr></table></div>
+  <div class="card"><h2>Embudo: dónde se cae la gente</h2><table><tr><td>Leads</td><td>${n('lead')}</td></tr><tr><td>Oportunidades</td><td>${n('oportunidad')}</td></tr><tr><td>Clientes (vendidos)</td><td>${n('venta')}</td></tr><tr><td>Perdidos</td><td>${n('baja')} (${Math.round(100 * n('baja') / tot)}%)</td></tr></table></div>
   <div class="grid"><div class="card"><h2>Por qué se pierden</h2><table>${motivos.map(m => `<tr><td>${esc(m.m)}</td><td class=mut>${esc(m.d)}</td><td>${m.n}</td></tr>`).join('') || '<tr><td class=mut>Todavía no hay perdidos.</td></tr>'}</table></div>
   <div class="card"><h2>Qué origen convierte</h2><table><tr><th>Origen</th><th>Consultas</th><th>Ventas</th></tr>${origen.map(o => `<tr><td>${esc(o.o)}</td><td>${o.n}</td><td>${o.ventas}</td></tr>`).join('')}</table></div></div>`, '/dashboards');
 }));

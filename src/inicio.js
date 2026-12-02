@@ -70,7 +70,7 @@ function dona(segs, centro, etiqueta, href) {
 const pills = (segs, href) => `<div class="pills">${segs.map(x => `<a class="pill ${x.n ? '' : 'cero'}" style="--c:${x.c}" href="${x.href || href}"><b>${x.n}</b> ${x.t}</a>`).join('')}</div>`;
 const tarjeta = (color, ico, titulo, bajada, segs, centro, etiqueta, href, extra = '') => `<section class="an" style="--c:${color}"><div class="tit"><span class="ico">${ico}</span><h2>${titulo}</h2></div><p class="bajada">${bajada}</p><div class="cuerpo">${dona(segs, centro, etiqueta, href)}${pills(segs, href)}</div>${extra}</section>`;
 // chats sin contestar según dónde está la persona: lead, oportunidad, venta o todavía sin consulta
-const FASE_CHAT = { lead: ['Leads', '/leads?ver=toca'], oportunidad: ['Oportunidades', '/oportunidades?ver=toca'], venta: ['Ventas', '/ventas?ver=toca'], '': ['Sin consulta', '#contestar'] };
+const FASE_CHAT = { lead: ['Leads', '/leads?ver=toca'], oportunidad: ['Oportunidades', '/oportunidades?ver=toca'], venta: ['Clientes', '/ventas?ver=toca'], '': ['Sin consulta', '#contestar'] };
 const porFaseChats = chats => `<div class="porfase">${Object.entries(FASE_CHAT).map(([k, [t, h]]) => { const n = chats.filter(m => (m.fase || '') === k).length; return n || k !== '' ? `<a href="${h}" class="${n ? '' : 'cero'}"><b>${n}</b>${t}</a>` : ''; }).join('')}</div>`;
 
 module.exports = (app, { wrap, page }) => {
@@ -128,7 +128,7 @@ module.exports = (app, { wrap, page }) => {
       ${tarjeta(V, '💰', 'Cobros', porCobrar ? usd(Math.round(porCobrar)) + ' por cobrar entre señas y saldos' : 'Señas y saldos pendientes', [
         { n: n('oportunidad', 'le_intereso'), t: 'mandar datos de la seña', c: R },
         { n: n('oportunidad', 'falta_sena'), t: 'falta la seña', c: A },
-        { n: n('oportunidad', 'sena_pagada'), t: 'seña pagada: pasar a Venta', c: AZ },
+        { n: n('oportunidad', 'sena_pagada'), t: 'seña pagada: pasar a Clientes', c: AZ },
         { n: n('venta', 'saldo'), t: 'falta el saldo', c: V }], n('oportunidad') + n('venta', 'saldo'), 'por cobrar', '#cobrar')}
       ${tarjeta(A, '🔔', 'Recordatorios', `${salidas.length ? salidas.length + ' salida' + (salidas.length > 1 ? 's' : '') + ' en los próximos 30 días' : 'Avisos que dejó el equipo o el sistema'}`, [
         { n: vencidos, t: 'vencidos', c: R },
@@ -161,7 +161,7 @@ module.exports = (app, { wrap, page }) => {
       let estado, boton;
       if (c.etapa === 'le_intereso') { estado = '🎉 Dijo que sí: mandarle los datos de la seña'; boton = `<form method=post action=/caso/${c.id}/datos_sena><button class="p">Ya le mandé los datos</button></form>`; }
       else if (c.etapa === 'falta_sena') { const d = dias(c.datos_sena_en || c.actualizado); estado = `Falta la seña · le mandamos los datos hace ${d} d`; boton = `<a class="btn g" href="/caso/${c.id}">Llegó la seña</a>${d >= 3 ? `<a class="btn" href="/caso/${c.id}#chat">Preguntarle</a>` : ''}`; }
-      else if (c.etapa === 'sena_pagada') { estado = 'Seña pagada: pasar a Venta y reservar'; boton = `<form method=post action=/caso/${c.id}/a_venta><button class="g">Pasar a Venta</button></form>`; }
+      else if (c.etapa === 'sena_pagada') { estado = 'Seña pagada: pasar a Clientes y reservar'; boton = `<form method=post action=/caso/${c.id}/a_venta><button class="g">Pasar a Clientes</button></form>`; }
       else if (c.etapa === 'pedir_docs') { estado = '📄 Pedirles la documentación de los pasajeros'; boton = `<a class="btn p" href="/caso/${c.id}">Pedir documentación</a>`; }
       else if (c.etapa === 'docs') { estado = '🗂️ Juntando los documentos de los pasajeros'; boton = `<a class="btn" href="/caso/${c.id}">Cargar documentos</a>`; }
       else if (c.etapa === 'reservando') { estado = 'Reservando'; boton = `<a class="btn" href="/caso/${c.id}">Ver reservas</a>`; }
