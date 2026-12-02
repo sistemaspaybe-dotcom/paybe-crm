@@ -47,8 +47,8 @@ const DEFAULTS = {
     prop_motivo: '¡Gracias por contarnos, {nombre}! ¿Nos decís qué no te cerró? Si es algo que se puede ajustar (fechas, hoteles, presupuesto), lo vemos 😊',
     prop_sigue: '¡Perfecto, {nombre}! Dejamos {descartados} de lado y seguimos con {siguen} 🙌 ¿Qué te pareció la propuesta? ¿Avanzamos así o querés ajustar algo?',
     prop_cierre: 'Entendemos, {nombre}. ¡Gracias por contarnos! 🙏 Cuando quieras volver a viajar, acá estamos.',
-    cuenta_pesos: 'Te paso los datos para transferir (en pesos):\nAlias: paybepesos\nTitular: Kruger Brent SRL · Banco Credicoop',
-    cuenta_dolares: 'Te paso los datos para transferir (en dólares):\nAlias: paybe.dolares\nTitular: Kruger Brent SRL · Banco Credicoop',
+    cuenta_pesos: 'Te paso los datos para transferir (en pesos):\n• Alias: paybepesos\n• Titular: Kruger Brent SRL\n• Banco: Credicoop',
+    cuenta_dolares: 'Te paso los datos para transferir (en dólares):\n• Alias: paybe.dolares\n• Titular: Kruger Brent SRL\n• Banco: Credicoop',
     vence_manana: '¡Hola {nombre}! Te recuerdo que mañana vence la tarifa de {destino} (o antes, si se agota el stock). Si querés avanzar, hacé la transferencia de la seña y mandanos el comprobante por acá así reservamos todo 🙌',
     checkin_ida: '¡Hola {nombre}! Ya estamos a {falta} de viajar a {destino} ✈️ Te pasamos tus tarjetas de embarque para el vuelo:\n{link}\nCualquier cosa nos decís. ¡Que tengas un buen viaje!',
     checkin_tramo: '¡Hola {nombre}! Te pasamos las tarjetas de embarque de tu próximo vuelo ({tramo}):\n{link}\nCualquier cosa nos decís. ¡Buen vuelo!',
@@ -100,6 +100,14 @@ async function migrar() {
     const b = await one("select valor from ajustes where clave='reglas_bases'");
     if (b) { const t = JSON.parse(b.valor); if (!/agotar stock/.test(t)) await guardar('bases', t.replace('en la propuesta.', 'en la propuesta o hasta agotar stock.')); }
     await q("insert into ajustes(clave,valor) values('migracion_mensajes_0112','1') on conflict do nothing");
+  }
+  // 2/12: los datos de la cuenta en bullets (si no se editaron en Ajustes, se toma el texto nuevo)
+  if (!await one("select 1 from ajustes where clave='migracion_cuentas_0212'")) {
+    const m = { ...(await leer('mensajes')) }; let cambio = false;
+    const viejos = { cuenta_pesos: 'Te paso los datos para transferir (en pesos):\nAlias: paybepesos\nTitular: Kruger Brent SRL · Banco Credicoop', cuenta_dolares: 'Te paso los datos para transferir (en dólares):\nAlias: paybe.dolares\nTitular: Kruger Brent SRL · Banco Credicoop' };
+    for (const [k, v] of Object.entries(viejos)) if (m[k] === v) { delete m[k]; cambio = true; }
+    if (cambio) await guardar('mensajes', m);
+    await q("insert into ajustes(clave,valor) values('migracion_cuentas_0212','1') on conflict do nothing");
   }
   if (!await one("select 1 from ajustes where clave='migracion_mensajes_2711'")) {
     const m = { ...(await leer('mensajes')) }; let cambio = false;
