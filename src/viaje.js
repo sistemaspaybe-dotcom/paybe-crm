@@ -86,8 +86,8 @@ async function revisar() {
 }
 
 // la tarjeta de vuelos en la ficha de la venta
-async function tarjeta(c, chat) {
-  const vs = await q('select * from vuelos where caso_id=$1 order by sale nulls last, id', [c.id]);
+async function tarjeta(c, chat, { solo = null, nuevo = false } = {}) {
+  const vs = solo ? await q('select * from vuelos where id=$1 and caso_id=$2', [solo, c.id]) : await q('select * from vuelos where caso_id=$1 order by sale nulls last, id', [c.id]);
   const docs = vs.length ? await q('select id, vuelo_id, nombre from documentos where vuelo_id = any($1::int[]) order by id', [vs.map(v => v.id)]) : [];
   const M = await reglas.mensajes(), ap = await apellidos(c.id), wa = String(c.whatsapp || '').replace(/\D/g, '');
   const ahora = Date.now();
@@ -108,17 +108,17 @@ async function tarjeta(c, chat) {
       <form method=post action=/vuelo/${v.id}/borrar onsubmit="return confirm('¿Borrar este vuelo?')" style="margin-top:6px"><button style="font-size:12px;padding:3px 10px">Borrar vuelo</button></form></div>`;
   };
   const reservaAerea = await one(`select codigo from reservas where caso_id=$1 and codigo is not null and servicio ~* '(a[ée]reo|vuelo|pasaje)' order by id limit 1`, [c.id]);
-  return `<div class="card" id=vuelos><div class="row" style="justify-content:space-between"><h2 style="margin:0">✈️ Vuelos y check-in</h2><span class="chip ${vs.some(v => !v.hecho_en && abre(v) && abre(v) <= ahora) ? 'op' : 've'}">${vs.filter(v => v.hecho_en).length} de ${vs.length} hechos</span></div>
-    <p class=mut style="margin-top:6px">Cargá cada vuelo (ida, los del medio y la vuelta). Cuando se abre el check-in te aparece la alerta en Inicio con apellido, localizador y aerolínea.</p>
-    ${vs.map(fila).join('')}
-    <form method=post action=/caso/${c.id}/vuelo class="f" style="margin-top:12px;border-top:1px solid #F0E6E1;padding-top:12px">
+  const formNuevo = `<form method=post action=/caso/${c.id}/vuelo class="f" style="margin-top:12px;border-top:1px solid #F0E6E1;padding-top:12px">
       <div><label>Tramo</label><select name=tramo>${Object.entries(TRAMOS).map(([k, t]) => `<option value=${k}${k === (vs.some(v => v.tramo === 'ida') ? 'vuelta' : 'ida') ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
       <div><label>Aerolínea</label><input name=aerolinea placeholder="Ej. Aerolíneas Argentinas"></div><div><label>N° de vuelo</label><input name=numero placeholder="Ej. AR1304"></div>
       <div><label>Localizador</label><input name=localizador value="${esc(reservaAerea?.codigo || '')}" placeholder="Ej. QXT7LM" style="text-transform:uppercase"></div>
       <div><label>Sale (fecha y hora)</label><input type=datetime-local name=sale required></div>
       <div><label>El check-in abre</label><select name=horas><option value="">Según la aerolínea</option><option value=48>48 h antes</option><option value=24>24 h antes</option><option value=12>12 h antes</option><option value=72>72 h antes</option></select></div>
       <div style="grid-column:1/-1"><label>Pasajeros (apellidos) <span class=mut>(si lo dejás vacío, salen de los pasajeros cargados)</span></label><input name=apellidos placeholder="${esc(ap)}"></div>
-      <div style="align-self:end"><button class="p">+ Agregar vuelo</button></div></form></div>`;
+      <div style="align-self:end"><button class="p">+ Agregar vuelo</button></div></form>`;
+  if (solo) return vs.length ? vs.map(fila).join('') : '<p class=mut>Este vuelo ya no existe.</p>';
+  if (nuevo) return `<div class=card><h2 style="margin:0">+ Agregar vuelo</h2><p class=mut style="margin-top:6px">Ida, los del medio o la vuelta. Cuando se abre el check-in te aparece la alerta en Inicio con apellido, localizador y aerolínea.</p>${formNuevo}</div>`;
+  return `<div class="card" id=vuelos>${vs.map(fila).join('')}${formNuevo}</div>`;
 }
 
 // al convertirse: un vuelo por cada aéreo de la cotización aceptada (ida, los del medio y la vuelta), con la aerolínea si figura.
@@ -146,8 +146,8 @@ async function lista(c) {
   const vs = await q('select * from vuelos where caso_id=$1 order by sale nulls last, id', [c.id]);
   const ahora = Date.now();
   const est = v => v.hecho_en ? ['✓ Hecho', 've'] : !v.sale ? ['Falta fecha', 'op'] : abre(v) <= ahora ? ['⚠️ Hacerlo ahora', 'op'] : ['Abre ' + cuando(abre(v)), ''];
-  return `<div class=card><div class=row style="justify-content:space-between"><h2 style="margin:0">🛫 Check-ins (${vs.filter(v => v.hecho_en).length}/${vs.length})</h2><a class=btn style="padding:4px 10px;font-size:12px" href="#vuelos">+ Agregar</a></div>
-    <div class=dlist>${vs.map(v => { const [t, k] = est(v); return `<a href="#vuelos"><span><b>${TRAMOS[v.tramo]}</b> · ${esc([v.aerolinea, v.numero].filter(Boolean).join(' ') || 'aerolínea sin cargar')}<div class=mut style="font-size:12px">${v.sale ? 'sale ' + cuando(v.sale) : 'sin fecha'}${v.localizador ? ' · ' + esc(v.localizador) : ''}</div></span><span class="chip ${k}" style="font-size:11px;white-space:nowrap">${t}</span></a>`; }).join('') || '<p class=mut style="margin-top:8px">Todavía no hay vuelos.</p>'}</div></div>`;
+  return `<div class=card><div class=row style="justify-content:space-between"><h2 style="margin:0">🛫 Check-ins (${vs.filter(v => v.hecho_en).length}/${vs.length})</h2><a class=btn style="padding:4px 10px;font-size:12px" href="/caso/${c.id}/vuelos/nuevo">+ Agregar</a></div>
+    <div class=dlist>${vs.map(v => { const [t, k] = est(v); return `<a href="/vuelo/${v.id}"><span><b>${TRAMOS[v.tramo]}</b> · ${esc([v.aerolinea, v.numero].filter(Boolean).join(' ') || 'aerolínea sin cargar')}<div class=mut style="font-size:12px">${v.sale ? 'sale ' + cuando(v.sale) : 'sin fecha'}${v.localizador ? ' · ' + esc(v.localizador) : ''}</div></span><span class="chip ${k}" style="font-size:11px;white-space:nowrap">${t}</span></a>`; }).join('') || '<p class=mut style="margin-top:8px">Todavía no hay vuelos.</p>'}</div></div>`;
 }
 
 // en Inicio, arriba de todo: los check-in que hay que hacer
@@ -158,7 +158,7 @@ async function bloqueInicio() {
   if (!vs.length) return '';
   for (const v of vs) v.apellidos = v.apellidos || await apellidos(v.caso_id);
   return `<div class="card" style="border:3px solid #B84A53;background:#FFF5F4"><h2 style="margin:0;color:#B84A53">✈️ Check-in para hacer · ${vs.length}</h2>
-    ${vs.map(v => `<a href="/caso/${v.caso_id}#vuelos" style="display:block;text-decoration:none;color:inherit;padding:10px 0;border-top:1px solid #F3D9D6;margin-top:8px"><b style="font-size:17px">${esc(v.apellidos)}</b> · localizador <b style="font-size:17px;letter-spacing:1px">${esc(v.localizador || '—')}</b> · <b>${esc([v.aerolinea, v.numero].filter(Boolean).join(' ') || 'aerolínea sin cargar')}</b><div class=mut>${TRAMOS[v.tramo]} · sale ${cuando(v.sale)} · ${esc(v.nombre)}</div></a>`).join('')}</div>`;
+    ${vs.map(v => `<a href="/vuelo/${v.id}" style="display:block;text-decoration:none;color:inherit;padding:10px 0;border-top:1px solid #F3D9D6;margin-top:8px"><b style="font-size:17px">${esc(v.apellidos)}</b> · localizador <b style="font-size:17px;letter-spacing:1px">${esc(v.localizador || '—')}</b> · <b>${esc([v.aerolinea, v.numero].filter(Boolean).join(' ') || 'aerolínea sin cargar')}</b><div class=mut>${TRAMOS[v.tramo]} · sale ${cuando(v.sale)} · ${esc(v.nombre)}</div></a>`).join('')}</div>`;
 }
 
 function rutas(app, { wrap, log }) {
@@ -168,7 +168,7 @@ function rutas(app, { wrap, log }) {
     const v = await one(`insert into vuelos(caso_id,tramo,aerolinea,numero,localizador,sale,horas,apellidos,token) values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *`,
       [c.id, TRAMOS[b.tramo] ? b.tramo : 'ida', String(b.aerolinea || '').trim() || null, String(b.numero || '').trim().toUpperCase() || null, String(b.localizador || '').trim().toUpperCase() || null, sale, [12, 24, 48, 72].includes(Number(b.horas)) ? Number(b.horas) : aerolineaDe(b.aerolinea + ' ' + b.numero)?.horas || 48, String(b.apellidos || '').trim().toUpperCase() || null, crypto.randomBytes(10).toString('hex')]);
     await log(c.id, req.session.quien, `Vuelo cargado (${TRAMOS[v.tramo].toLowerCase()}): ${[v.aerolinea, v.numero].filter(Boolean).join(' ')} · ${cuando(v.sale)}.`);
-    res.redirect(`/caso/${c.id}#vuelos`);
+    res.redirect(`/vuelo/${v.id}`);
   }));
   app.post('/vuelo/:id/editar', wrap(async (req, res) => {
     const b = req.body, v0 = await one('select * from vuelos where id=$1', [req.params.id]); if (!v0) return res.redirect('back');
@@ -178,31 +178,31 @@ function rutas(app, { wrap, log }) {
     await q(`update vuelos set aerolinea=$2, numero=$3, localizador=$4, sale=coalesce($5, sale), horas=$6, aviso_en=case when $5::timestamptz is distinct from sale then null else aviso_en end where id=$1`,
       [v0.id, aer, String(b.numero || '').trim().toUpperCase() || null, String(b.localizador || '').trim().toUpperCase() || null, sale, horas]);
     await log(v0.caso_id, req.session.quien, `Vuelo actualizado (${TRAMOS[v0.tramo].toLowerCase()}): ${[aer, b.numero].filter(Boolean).join(' ')}${sale ? ' · ' + cuando(sale) : ''}.`);
-    res.redirect(`/caso/${v0.caso_id}#vuelos`);
+    res.redirect(`/vuelo/${v0.id}`);
   }));
   app.post('/vuelo/:id/borrar', wrap(async (req, res) => {
     const v = await one('delete from vuelos where id=$1 returning *', [req.params.id]); if (!v) return res.redirect('back');
     await q('delete from documentos where vuelo_id=$1', [v.id]);
     await log(v.caso_id, req.session.quien, `Se borró un vuelo (${TRAMOS[v.tramo].toLowerCase()}).`);
-    res.redirect(`/caso/${v.caso_id}#vuelos`);
+    res.redirect(`/caso/${v.caso_id}`);
   }));
   app.post('/vuelo/:id/tarjeta', wrap(async (req, res) => {
     const v = await one('select * from vuelos where id=$1', [req.params.id]); if (!v) return res.status(404).send('No existe');
     let fs = []; try { fs = JSON.parse(req.body.archivos || '[]'); } catch {}
     for (const f of fs.slice(0, 12)) if (f?.b) await q('insert into documentos(caso_id,vuelo_id,tipo,nombre,mime,datos) values($1,$2,$3,$4,$5,$6)', [v.caso_id, v.id, 'Tarjeta de embarque', String(f.n || 'tarjeta').slice(0, 200), String(f.t || 'application/octet-stream').slice(0, 100), Buffer.from(String(f.b), 'base64')]);
     if (fs.length) await log(v.caso_id, req.session.quien, `Se subieron ${fs.length} tarjeta${fs.length > 1 ? 's' : ''} de embarque (${TRAMOS[v.tramo].toLowerCase()}).`);
-    res.redirect(`/caso/${v.caso_id}#vuelos`);
+    res.redirect(`/vuelo/${v.id}`);
   }));
   app.post('/vuelo/:id/hecho', wrap(async (req, res) => {
     const v = await one('select * from vuelos where id=$1', [req.params.id]); if (!v) return res.status(404).send('No existe');
     if (req.body.enviar) {
       try { const por = await canales.enviar(v.caso_id, String(req.body.texto || '').trim()); await log(v.caso_id, req.session.quien, `Se le mandaron las tarjetas de embarque por ${por}.`); }
-      catch (e) { await log(v.caso_id, 'CRM', 'No se pudieron mandar las tarjetas: ' + e.message); return res.redirect(`/caso/${v.caso_id}#vuelos`); }
+      catch (e) { await log(v.caso_id, 'CRM', 'No se pudieron mandar las tarjetas: ' + e.message); return res.redirect(`/vuelo/${v.id}`); }
     }
     await q('update vuelos set hecho_en=now(), hecho_por=$1 where id=$2', [req.session.quien, v.id]);
     await q(`update avisos set hecho=true where caso_id=$1 and not hecho and texto like '✈️ Check-in%' and texto like $2`, [v.caso_id, `%${v.localizador || ''}%`]);
     await log(v.caso_id, req.session.quien, `Check-in hecho (${TRAMOS[v.tramo].toLowerCase()}${v.localizador ? ', ' + v.localizador : ''}).`);
-    res.redirect(`/caso/${v.caso_id}#vuelos`);
+    res.redirect(`/vuelo/${v.id}`);
   }));
 }
 
