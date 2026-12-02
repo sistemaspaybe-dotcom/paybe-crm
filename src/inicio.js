@@ -89,8 +89,8 @@ module.exports = (app, { wrap, page }) => {
             or (c.fase='venta' and c.etapa in ('pedir_docs','docs','reservando','saldo'))
             or (c.fase='lead' and c.etapa='esperando' and c.actualizado < now() - interval '3 days')
          order by c.actualizado limit 30`),
-      q(`select a.*, p.nombre, c.id caso from avisos a join casos c on c.id=a.caso_id join personas p on p.id=c.persona_id
-         where not a.hecho order by a.para limit 30`),
+      q(`select a.*, p.nombre, c.id caso from avisos a left join casos c on c.id=a.caso_id left join personas p on p.id=c.persona_id
+         where not a.hecho and (a.caso_id is null or c.id is not null) order by a.para limit 30`),
       q(`select fase, etapa, count(*)::int n, coalesce(sum(total),0)::float total from casos where fase<>'baja' group by 1,2`),
       q(`select c.id, c.sale, c.destino, c.cuantos, p.nombre, ${DESTS} from casos c join personas p on p.id=c.persona_id
          where c.fase='venta' and c.sale between current_date and current_date + 30 order by c.sale limit 8`),
@@ -183,7 +183,7 @@ module.exports = (app, { wrap, page }) => {
       const f = String(a.para.toISOString?.().slice(0, 10) || a.para), cls = f < hoy ? 'rojo' : f === hoy ? 'hoy' : '';
       const d = new Date(f + 'T12:00:00');
       return `<div class="av"><div class="dia ${cls}"><b>${d.getDate()}</b>${d.toLocaleDateString('es-AR', { month: 'short' })}</div>
-        <div class="q"><a href="/caso/${a.caso}"><b>${esc(a.nombre)}</b></a><div class="mut">${esc(a.texto)}${cls === 'rojo' ? ' · <b style="color:#B84A53">vencido</b>' : ''}</div></div>
+        <div class="q">${a.caso ? `<a href="/caso/${a.caso}"><b>${esc(a.nombre)}</b></a>` : '<b>Paybe</b>'}<div class="mut">${esc(a.texto)}${cls === 'rojo' ? ' · <b style="color:#B84A53">vencido</b>' : ''}</div></div>
         <div class="acc"><form method=post action=/aviso/${a.id}/posponer><button title="Pasarlo a mañana">Mañana</button></form><form method=post action=/aviso/${a.id}/hecho><button class="g">Listo</button></form></div></div>`;
     };
     const itSal = s => { const d = Math.ceil((new Date(s.sale) - new Date(hoy)) / 864e5); return `<div class="av"><div class="dia ${d <= 7 ? 'hoy' : ''}"><b>${d}</b>días</div><div class="q"><a href="/caso/${s.id}"><b>${esc(s.nombre)}</b></a><div class="mut">${(s.dests || []).map(x => esc(x.nombre)).join(' + ') || esc(s.destino || '')} · sale el ${fecha(s.sale)}</div></div></div>`; };
@@ -207,6 +207,26 @@ module.exports = (app, { wrap, page }) => {
       ${anillos}${cols}${abajo}`, '/');
   }));
   // pasar un recordatorio a mañana
+  // ---- recordatorios: todos juntos, los de cada consulta y los generales ----
+  app.get('/recordatorios', wrap(async (req, res) => {
+    const hoy = hoyAR();
+    const as = await q(`select a.*, p.nombre, c.id caso, c.responsable from avisos a left join casos c on c.id=a.caso_id left join personas p on p.id=c.persona_id
+      where not a.hecho and (a.caso_id is null or c.id is not null) order by a.para, a.id`);
+    const f = a => String(a.para.toISOString?.().slice(0, 10) || a.para);
+    const fila = a => { const d = new Date(f(a) + 'T12:00:00'), cls = f(a) < hoy ? 'rojo' : f(a) === hoy ? 'hoy' : '';
+      return `<div class="av"><div class="dia ${cls}"><b>${d.getDate()}</b>${d.toLocaleDateString('es-AR', { month: 'short' })}</div>
+        <div class="q">${a.caso ? `<a href="/caso/${a.caso}"><b>${esc(a.nombre)}</b></a>${a.responsable ? ` <span class=mut style="font-size:12px">👤 ${esc(a.responsable)}</span>` : ''}` : '<b>Paybe</b>'}<div class="mut">${esc(a.texto)}</div></div>
+        <div class="acc"><form method=post action=/aviso/${a.id}/posponer><button title="Pasarlo a mañana">Mañana</button></form><form method=post action=/aviso/${a.id}/hecho><button class="g">Listo</button></form></div></div>`; };
+    const grupo = (t, xs, col) => xs.length ? `<section class="col" style="--c:${col};margin-bottom:14px"><h2>${t}<span class="num">${xs.length}</span></h2>${xs.map(fila).join('')}</section>` : '';
+    const venc = as.filter(a => f(a) < hoy), deHoy = as.filter(a => f(a) === hoy), prox = as.filter(a => f(a) > hoy);
+    page(req, res, 'Recordatorios', `${CSS}<h1>🔔 Recordatorios</h1><p class=mut>Los avisos de cada consulta y los generales. "Listo" lo saca; "Mañana" lo pasa al día siguiente.</p>
+      <form method=post action=/recordatorios class="card f" style="margin:12px 0"><div><label>Cuándo</label><input type=date name=para required value="${hoy}"></div><div style="grid-column:span 2"><label>Qué (general, no de una consulta)</label><input name=texto required placeholder="Ej. pedirle a Morena el registro del dominio"></div><div style="align-self:end"><button class="p">+ Agregar recordatorio</button></div></form>
+      ${grupo('Vencidos', venc, '#B84A53')}${grupo('Hoy', deHoy, '#8A5A00')}${grupo('Próximos', prox, '#2B5C7A')}${as.length ? '' : '<div class="card vacio">No hay recordatorios pendientes. ✓</div>'}`, '/recordatorios');
+  }));
+  app.post('/recordatorios', wrap(async (req, res) => {
+    const t = String(req.body.texto || '').trim(); if (t && /^\d{4}-\d{2}-\d{2}$/.test(req.body.para || '')) await q('insert into avisos(caso_id,para,texto) values(null,$1,$2)', [req.body.para, t.slice(0, 500)]);
+    res.redirect('/recordatorios');
+  }));
   app.post('/aviso/:id/posponer', wrap(async (req, res) => {
     await q(`update avisos set para=(now() at time zone 'America/Argentina/Buenos_Aires')::date + 1 where id=$1`, [req.params.id]);
     res.redirect(req.get('referer') || '/');
