@@ -2,6 +2,8 @@
 const { q, one } = require('./db');
 const { FASES } = require('./flow');
 
+// la lista de ajustes ('• a\n• b') en una línea corta para mostrar en la versión nueva
+const corto = nota => nota ? String(nota).split('\n').map(x => x.replace(/^[•\-\s]+/, '').trim()).filter(Boolean).join(' · ').slice(0, 200) : null;
 const log = async (casoId, quien, texto) => {
   await q('insert into actividad(caso_id,quien,texto) values($1,$2,$3)', [casoId, quien, texto]);
   if (quien !== 'IA' && quien !== 'CRM') await q('update casos set responsable=$1 where id=$2 and responsable is null', [quien, casoId]);
@@ -48,8 +50,8 @@ async function reabrir(casoId, cotId, quien, { recotizar = false, nota = null, d
       select caso_id,$2::text,$3::jsonb,desde,hasta,salida,fechas,dias,fechas_tipo,mes,detalle,presupuesto_usd,presupuesto,preferencia,visa_necesita,visa_tiene,semaforo,'semaforo' from destinos where id=$1 returning *`, [d.id, destino, JSON.stringify(ciudades)]);
     await q(`update destinos set estado='descartado', baja_motivo=$2 where id=$1`, [d.id, 'Cambió a ' + destino]);
     await q(`update cotizaciones set estado='no_eligio' where id=$1 and estado='mandada'`, [k.id]);
-    await q(`insert into cotizaciones(caso_id,destino_id,viaje,viaja,cuantos,version,estado,items,sena_pct,no_incluye,valida_hasta,base_id,inicio,quien,mandada,moneda)
-      values($1,$2,$3,$4,$5,1,'borrador',$6,$7,$8,null,$9,now(),$10,null,$11)`, [c.id, nd.id, destino, k.viaja, k.cuantos, JSON.stringify(k.items || []), k.sena_pct, k.no_incluye, k.id, quien, k.moneda || 'USD']);
+    await q(`insert into cotizaciones(caso_id,destino_id,viaje,viaja,cuantos,version,estado,items,sena_pct,no_incluye,valida_hasta,base_id,inicio,quien,mandada,moneda,cambio)
+      values($1,$2,$3,$4,$5,1,'borrador',$6,$7,$8,null,$9,now(),$10,null,$11,$12)`, [c.id, nd.id, destino, k.viaja, k.cuantos, JSON.stringify(k.items || []), k.sena_pct, k.no_incluye, k.id, quien, k.moneda || 'USD', corto(nota) || `Cambió de ${d.nombre} a ${destino}`]);
     const ns = await q(`select nombre from destinos where caso_id=$1 and estado not in ('descartado','no_eligio') order by id`, [casoId]);
     await q(`update casos set etapa='para_cotizar', destino=$2, cotizando_por=null, cotizando_desde=null, prop_paso=null, prop_destino=null, actualizado=now() where id=$1`, [casoId, ns.map(x => x.nombre).join(' / ')]);
     await log(casoId, quien, `Cambió a ${destino}: se abre como destino nuevo para cotizar (arranca con los ítems de ${d.nombre} v${k.version}). ${d.nombre} queda guardado como "No le interesa", con su cotización.${nota ? '\nAjustes: ' + nota : ''}`);
@@ -57,8 +59,8 @@ async function reabrir(casoId, cotId, quien, { recotizar = false, nota = null, d
     return { d: nd, ver: 1 };
   }
   const ver = (await one('select coalesce(max(version),0)+1 v from cotizaciones where destino_id=$1', [k.destino_id])).v;
-  await q(`insert into cotizaciones(caso_id,destino_id,viaje,viaja,cuantos,version,estado,items,sena_pct,no_incluye,valida_hasta,base_id,inicio,quien,mandada,moneda)
-    values($1,$2,$3,$4,$5,$6,'borrador',$7,$8,$9,$10,$11,now(),$12,null,$13)`, [c.id, k.destino_id, destino || k.viaje, k.viaja, k.cuantos, ver, JSON.stringify(k.items || []), k.sena_pct, k.no_incluye, recotizar ? null : k.valida_hasta, k.id, quien, k.moneda || 'USD']);
+  await q(`insert into cotizaciones(caso_id,destino_id,viaje,viaja,cuantos,version,estado,items,sena_pct,no_incluye,valida_hasta,base_id,inicio,quien,mandada,moneda,cambio)
+    values($1,$2,$3,$4,$5,$6,'borrador',$7,$8,$9,$10,$11,now(),$12,null,$13,$14)`, [c.id, k.destino_id, destino || k.viaje, k.viaja, k.cuantos, ver, JSON.stringify(k.items || []), k.sena_pct, k.no_incluye, recotizar ? null : k.valida_hasta, k.id, quien, k.moneda || 'USD', recotizar ? 'Cambió el precio: tarifa nueva' : corto(nota)]);
   await q(`update destinos set estado=$2 where id=$1`, [k.destino_id, recotizar ? 'recotizar' : 'cotizando']);
   await q(`update casos set etapa=$1, cotizando_por=$2, cotizando_desde=now(), prop_paso=null, prop_destino=null, actualizado=now() where id=$3`, [recotizar ? 'recotizar' : 'cotizando', quien === 'IA' ? null : quien, c.id]);
   await log(c.id, quien, recotizar ? `Dijo que sí a ${d?.nombre}, pero cambió el precio: se arma la v${ver} con la tarifa nueva. Pasa a Recotizar.`
