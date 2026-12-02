@@ -1,0 +1,63 @@
+// qué contestó el cliente a la propuesta: lo usan los botones de la ficha y el bot cuando lee el chat
+const { q, one } = require('./db');
+const { FASES } = require('./flow');
+
+const log = async (casoId, quien, texto) => {
+  await q('insert into actividad(caso_id,quien,texto) values($1,$2,$3)', [casoId, quien, texto]);
+  if (quien !== 'IA' && quien !== 'CRM') await q('update casos set responsable=$1 where id=$2 and responsable is null', [quien, casoId]);
+};
+
+// dijo que sí a una propuesta: el lead pasa a Oportunidad
+async function convertir(casoId, cotId, quien) {
+  const c = await one('select * from casos where id=$1', [casoId]);
+  const k = await one('select * from cotizaciones where id=$1 and caso_id=$2', [cotId, casoId]);
+  if (!c || !k) return null;
+  const d = await one('select * from destinos where id=$1', [k.destino_id]);
+  await q(`update cotizaciones set estado='aceptada', resultado='vendió' where id=$1`, [k.id]);
+  await q(`update destinos set estado='eligio' where id=$1`, [k.destino_id]);
+  await q(`update cotizaciones set estado='reemplazada' where destino_id=$1 and estado='borrador'`, [k.destino_id]);
+  const otros = await q(`select * from destinos where caso_id=$1 and id<>$2 and estado not in ('descartado','eligio')`, [c.id, k.destino_id]);
+  if (c.tipo_destinos === 'distintos' && otros.length) { // otro viaje: se separa solo en una consulta nueva
+    const n = await one(`insert into casos(persona_id,cuantos,salida,presupuesto,confirma,servicio,destino,etapa,viene_de) values($1,$2,$3,$4,$5,$6,$7,'para_cotizar',$8) returning id`, [c.persona_id, c.cuantos, c.salida, c.presupuesto, c.confirma, c.servicio, otros.map(o => o.nombre).join(' / '), c.id]);
+    await q(`update destinos set caso_id=$1 where id = any($2::int[])`, [n.id, otros.map(o => o.id)]);
+    await q(`update cotizaciones set caso_id=$1 where destino_id = any($2::int[])`, [n.id, otros.map(o => o.id)]);
+    await log(n.id, 'CRM', `Consulta separada sola: es otro viaje (viene de la consulta ${c.id}).`);
+    await log(c.id, 'CRM', `${otros.map(o => o.nombre).join(', ')} se pasó a una consulta nueva porque es otro viaje.`);
+  } else {
+    await q(`update destinos set estado='no_eligio' where caso_id=$1 and id<>$2 and estado not in ('descartado','eligio')`, [c.id, k.destino_id]);
+    await q(`update cotizaciones set estado='no_eligio' where caso_id=$1 and estado='mandada'`, [c.id]);
+  }
+  await q(`update casos set fase='oportunidad', etapa='le_intereso', destino=$1, total=$2, borrador=null, borrador_tipo=null, prop_paso=null, prop_cot=null, prop_ajustes=null, actualizado=now() where id=$3`, [d?.nombre, k.precio_pp, c.id]);
+  await log(c.id, quien, `Dijo que sí a ${d?.nombre} (v${k.version}). Lead Convertido: pasa a Oportunidad.`);
+  await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [c.id, 'Dijo que sí: mandarle los datos para la seña']);
+  return d;
+}
+
+// pidió ajustes (o cambió el precio): se arma una versión nueva y vuelve a Cotizando (o Recotizar)
+async function reabrir(casoId, cotId, quien, { recotizar = false, nota = null } = {}) {
+  const c = await one('select * from casos where id=$1', [casoId]);
+  const k = await one('select * from cotizaciones where id=$1 and caso_id=$2', [cotId, casoId]);
+  if (!c || !k) return null;
+  const d = await one('select * from destinos where id=$1', [k.destino_id]);
+  const ver = (await one('select coalesce(max(version),0)+1 v from cotizaciones where destino_id=$1', [k.destino_id])).v;
+  await q(`insert into cotizaciones(caso_id,destino_id,viaje,viaja,cuantos,version,estado,items,sena_pct,no_incluye,valida_hasta,base_id,inicio,quien,mandada,moneda)
+    values($1,$2,$3,$4,$5,$6,'borrador',$7,$8,$9,$10,$11,now(),$12,null,$13)`, [c.id, k.destino_id, k.viaje, k.viaja, k.cuantos, ver, JSON.stringify(k.items || []), k.sena_pct, k.no_incluye, recotizar ? null : k.valida_hasta, k.id, quien, k.moneda || 'USD']);
+  await q(`update destinos set estado=$2 where id=$1`, [k.destino_id, recotizar ? 'recotizar' : 'cotizando']);
+  await q(`update casos set etapa=$1, cotizando_por=$2, cotizando_desde=now(), prop_paso=null, actualizado=now() where id=$3`, [recotizar ? 'recotizar' : 'cotizando', quien === 'IA' ? null : quien, c.id]);
+  await log(c.id, quien, recotizar ? `Dijo que sí a ${d?.nombre}, pero cambió el precio: se arma la v${ver} con la tarifa nueva. Pasa a Recotizar.`
+    : `Pidió ajustes en ${d?.nombre}: se arma la v${ver}. Vuelve a Cotizando.${nota ? '\nAjustes: ' + nota : ''}`);
+  if (nota) await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [c.id, `Recotizar ${d?.nombre || ''} con los ajustes: ${nota}`.slice(0, 500)]);
+  return { d, ver };
+}
+
+// no le interesa por algo que no se puede ajustar: Perdido, con el motivo
+async function perder(casoId, motivo, quien) {
+  const c = await one('select * from casos where id=$1', [casoId]); if (!c || c.fase === 'baja') return;
+  await q(`update casos set fase='baja', etapa='baja', baja_desde=$1, baja_etapa=$4, motivo_baja=$2, prop_paso=null, borrador=null, borrador_tipo=null, actualizado=now() where id=$3`, [c.fase, String(motivo).slice(0, 250), c.id, c.etapa]);
+  await q('update avisos set hecho=true where caso_id=$1', [c.id]);
+  await q(`update destinos set estado='descartado' where caso_id=$1 and estado not in ('eligio','no_eligio','descartado')`, [c.id]);
+  await q(`update cotizaciones set estado='no_eligio' where caso_id=$1 and estado='mandada'`, [c.id]);
+  await log(c.id, quien, `Perdido (${FASES[c.fase]?.nombre || c.fase}): ${motivo}.`);
+}
+
+module.exports = { convertir, reabrir, perder };

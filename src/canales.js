@@ -18,7 +18,8 @@ async function canalDe(casoId, { auto = false } = {}) {
 
 // lo que manda el bot queda marcado, así no se confunde con lo que escribe el equipo a mano
 const marcarBot = mid => require('./db').q(`update mensajes set auto='bot' where mid=$1 and auto is null`, [mid]);
-async function enviar(casoId, texto, { auto = false } = {}) {
+// marca: 'crm' para los mensajes que manda el CRM con un botón (la propuesta): no cuentan como charla a mano del equipo
+async function enviar(casoId, texto, { auto = false, marca = null } = {}) {
   const k = await canalDe(casoId, { auto });
   if (!k || !k.puede) throw new Error(k && !k.ventana ? `pasaron más de ${k.canal === 'instagram' && !auto ? '7 días' : '24 h'} desde su último mensaje por ${k.nombre}` : 'no hay un chat abierto para contestarle');
   const cuando = new Date();
@@ -26,12 +27,12 @@ async function enviar(casoId, texto, { auto = false } = {}) {
     const ig = require('./instagram');
     const mid = (await ig.enviar(k.destino, texto, { agente: k.agente })) || 'crm-' + Date.now();
     await ig.enCola(() => ig.registrar({ igsid: k.destino, mid, entrante: false, texto, cuando }));
-    if (auto) await marcarBot(mid);
+    if (auto) await marcarBot(mid); else if (marca) await require('./db').q(`update mensajes set auto=$2 where mid=$1 and auto is null`, [mid, marca]);
   } else {
     const wa = require('./whatsapp');
     const mid = (await wa.enviar(k.destino, texto)) || 'crm-' + Date.now();
     await wa.enCola(() => wa.registrar({ tel: k.destino, mid, entrante: false, texto, cuando }));
-    if (auto) await marcarBot(mid);
+    if (auto) await marcarBot(mid); else if (marca) await require('./db').q(`update mensajes set auto=$2 where mid=$1 and auto is null`, [mid, marca]);
   }
   return k.nombre;
 }
