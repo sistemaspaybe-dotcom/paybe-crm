@@ -118,13 +118,13 @@ async function recibir(req, res) {
 async function iniciar() {
   if (STAGING) return console.log('WhatsApp: apagado en staging.');
   if (!KEY()) return console.log('WhatsApp: sin configurar (falta YCLOUD_API_KEY).');
-  const base = process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? 'https://' + process.env.RAILWAY_PUBLIC_DOMAIN : null);
+  const base = require('./db').baseURL();
   if (!base) return anotarError(new Error('Falta PUBLIC_URL para anotar el webhook'));
   const url = base.replace(/\/$/, '') + '/webhooks/whatsapp';
   try {
     if (await ajuste('wa_webhook_url') !== url || !await ajuste('wa_secreto')) {
       const lista = await api('/webhookEndpoints?limit=100').catch(() => ({ items: [] }));
-      for (const w of (lista.items || []).filter(w => w.url === url)) await api('/webhookEndpoints/' + w.id, { method: 'DELETE' }).catch(() => {});
+      for (const w of (lista.items || []).filter(w => w.url === url || /\/webhooks\/whatsapp$/.test(w.url || ''))) await api('/webhookEndpoints/' + w.id, { method: 'DELETE' }).catch(() => {});
       const w = await api('/webhookEndpoints', { method: 'POST', body: { url, enabledEvents: EVENTOS, description: 'CRM Paybe' } });
       if (!w.secret) throw new Error('YCloud no devolvió la clave del webhook');
       await guardar('wa_secreto', w.secret); await guardar('wa_webhook_url', url); await guardar('wa_webhook_id', w.id || '');

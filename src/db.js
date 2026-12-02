@@ -229,4 +229,9 @@ async function limpiezas() {
     await q("insert into ajustes(clave,valor) values('limpieza_pruebas_2711', $1)", [String(ps.length)]);
   }
 }
-module.exports = { pool, q, one, contexto, init: () => pool.query(SCHEMA).then(() => pool.query(REGISTRO)).then(migrar).then(limpiezas) };
+// dirección pública del CRM para links y webhooks. Mientras el dominio propio no tenga el certificado, se usa el de Railway (PUBLIC_URL manda si está)
+const baseURL = () => process.env.PUBLIC_URL ? process.env.PUBLIC_URL.replace(/\/$/, '')
+  : /\.railway\.app$/.test(process.env.RAILWAY_PUBLIC_DOMAIN || '') ? 'https://' + process.env.RAILWAY_PUBLIC_DOMAIN
+  : process.env.RAILWAY_ENVIRONMENT_NAME === 'production' ? 'https://paybe-crm-production.up.railway.app'
+  : process.env.RAILWAY_PUBLIC_DOMAIN ? 'https://' + process.env.RAILWAY_PUBLIC_DOMAIN : null;
+module.exports = { baseURL, pool, q, one, contexto, init: () => pool.query(SCHEMA).then(() => pool.query(REGISTRO)).then(migrar).then(limpiezas) };

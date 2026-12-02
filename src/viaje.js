@@ -12,7 +12,7 @@ const { esc } = require('./views');
 
 const TRAMOS = { ida: 'Ida', intermedio: 'Vuelo intermedio', vuelta: 'Vuelta' };
 const anotar = (casoId, texto, quien = 'CRM') => q('insert into actividad(caso_id,quien,texto) values($1,$2,$3)', [casoId, quien, texto]);
-const base = () => process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? 'https://' + process.env.RAILWAY_PUBLIC_DOMAIN : 'http://localhost:' + (process.env.PORT || 3000));
+const base = () => require('./db').baseURL() || 'http://localhost:' + (process.env.PORT || 3000);
 const hoyAR = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
 const cuando = d => d ? new Date(d).toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
 const abre = v => v.sale ? new Date(new Date(v.sale).getTime() - (v.horas || 48) * 3600e3) : null;
