@@ -26,6 +26,7 @@ app.get('/privacidad', (req, res) => res.send(`<!doctype html><meta charset=utf-
 app.use(express.urlencoded({ extended: false, limit: '15mb' })); // 15 MB: los comprobantes viajan en el formulario
 app.use(registro.middleware); // registro: de acá en adelante todo queda anotado
 require('./src/rutas').publica(app, { wrap: f => (req, res, next) => Promise.resolve(f(req, res, next)).catch(next) });
+require('./src/viaje').publica(app, { wrap: f => (req, res, next) => Promise.resolve(f(req, res, next)).catch(next) });
 app.use(cookieSession({ name: 's', secret: process.env.SESSION_SECRET || 'cambiar-en-produccion', maxAge: 30 * 864e5, sameSite: 'lax', secure: process.env.NODE_ENV === 'production' }));
 const wrap = f => (req, res, next) => Promise.resolve(f(req, res, next)).catch(next);
 const page = (req, res, titulo, body, activo) => res.send(layout(titulo, body, { quien: req.session.quien, activo }));
@@ -98,7 +99,7 @@ async function lista(req, res, fase, titulo, ruta) {
   const QUE_ES = { todos: 'Todas las consultas abiertas',
     nuevo: 'Escribió y nadie le contestó → contestale', preguntando: 'Las preguntas están armadas → mandalas', aguardando: 'Le pedimos los datos para cotizar → esperamos que conteste', para_cotizar: 'El cliente nos pasó toda la información → hacé la cotización', cotizando: 'Armando la propuesta → terminala y mandala', esperando: 'Propuesta mandada → esperamos su respuesta', recotizar: 'Pidió cambios → armá otra versión',
     le_intereso: 'Dijo que sí → mandale cómo pagar la seña', falta_sena: 'Esperando la seña → cargala cuando llegue', sena_pagada: 'Pagó la seña → pasalo a Venta',
-    pedir_docs: 'Pedile la documentación de los pasajeros', docs: 'Juntá los documentos de cada pasajero', reservando: 'Reservá todo y anotá los códigos', saldo: 'Esperando el saldo → cargalo cuando llegue', previaje: 'Mandale vouchers y detalles del viaje', viaja: 'Está de viaje', fin: 'Volvió → pedile la reseña' };
+    pedir_docs: 'Pedile la documentación de los pasajeros', docs: 'Juntá los documentos de cada pasajero', reservando: 'Reservá todo y anotá los códigos', saldo: 'Esperando el saldo → cargalo cuando llegue', previaje: 'Cargá los vuelos y mandale vouchers y detalles', checkin_ida: 'Hacé el check-in de ida y mandale las tarjetas', viaja: 'Está de viaje (el día 3-4 le preguntamos cómo va)', checkin_vuelta: 'Hacé el check-in de vuelta y mandale las tarjetas', fin: 'Volvió → a los 3 días va la encuesta' };
   const desc = k => QUE_ES[k] ? `<small>${esc(QUE_ES[k])}</small>` : '';
   // las etapas como en la ficha, con cuántos hay en cada una; tocar una filtra la lista
   const ordenParam = req.query.orden ? '&orden=' + encodeURIComponent(req.query.orden) : '';
@@ -200,12 +201,13 @@ app.post('/reserva/:id/toggle', wrap(async (req, res) => {
   if (r.estado === 'confirmada') await log(r.caso_id, req.session.quien, `Reservado: ${r.servicio}${r.codigo ? ' (código ' + r.codigo + ')' : ''}.`);
   res.redirect('/caso/' + r.caso_id + '#reservar');
 }));
+require('./src/viaje').rutas(app, { wrap, log });
 require('./src/rutas')(app, { wrap, page, log, hace });
 // acciones de etapa
 app.post('/caso/:id/:accion', wrap(async (req, res, next) => {
   const a = ACCIONES[req.params.accion]; if (!a) return next();
   const c = await one('select * from casos where id=$1', [req.params.id]);
-  if (!c || `${c.fase}.${c.etapa}` !== a.desde) return res.redirect('/caso/' + req.params.id);
+  if (!c || ![].concat(a.desde).includes(`${c.fase}.${c.etapa}`)) return res.redirect('/caso/' + req.params.id);
   if (a.mensaje && req.body.enviar) { // mandarlo desde el CRM por el chat del cliente
     try { await require('./src/canales').enviar(c.id, String(req.body.texto || '').trim()); }
     catch (e) { await log(c.id, 'CRM', 'No se pudo mandar el mensaje: ' + e.message); return res.redirect('/caso/' + c.id); }
