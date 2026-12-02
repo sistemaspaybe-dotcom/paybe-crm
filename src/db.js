@@ -130,6 +130,11 @@ alter table casos add column if not exists baja_etapa text;
 alter table casos add column if not exists resumen_en timestamptz; -- cuándo se le mandó el resumen para confirmar
 alter table casos add column if not exists resumen_ok timestamptz; -- cuándo confirmó el resumen
 alter table casos add column if not exists resumenes int;
+alter table casos add column if not exists prop_paso text; -- respuesta a la propuesta: cual | confirma_si | confirma_ajustes | motivo
+alter table casos add column if not exists prop_cot int; -- la cotización de la que se está hablando
+alter table casos add column if not exists prop_ajustes text; -- los ajustes que pidió, en una lista
+alter table casos add column if not exists prop_vueltas int;
+update mensajes set auto='crm' where auto is null and not entrante and texto like '%propuesta%/c/%'; -- la propuesta que manda el CRM no es charla a mano
 alter table destinos add column if not exists visa_necesita boolean; -- ¿pide visa? (lo chequea la IA, se puede cambiar)
 alter table destinos add column if not exists visa_tiene text; -- tiene | tramitamos
 alter table destinos add column if not exists visa_nota text;

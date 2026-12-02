@@ -160,7 +160,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
     }
 
     // borrador de la IA
-    const etiquetaBorrador = { saludo: 'Solo saludó: saludo con lo que hace Paybe', visita: 'Visita a la oficina: lo que hablaron, para mandárselo por WhatsApp', cierre: '1.5 · 3 días sin respuesta: al mandarlo se cierra la consulta', cierre_propuesta: '2.2 · Propuesta sin respuesta: al mandarlo se cierra la consulta', listo: '1.3 · Ya dio todo para cotizar', sena_recibida: '3.3 · Recibimos tu seña', preguntas: ia.hayIA() ? 'La IA armó un solo mensaje con todo lo que falta' : 'Preguntas para cotizar (sin IA: fijate que sea una consulta)', recordatorio: 'No contestó en 20 h: recordatorio (una sola vez)', seguimiento: 'Seguimiento de la cotización', repregunta: 'Contestó una parte: le pedimos lo que falta', presupuesto_bajo: 'Respuesta estándar: presupuesto bajo', sena: '3.2 · Venció la tarifa sin seña: al mandarlo se cierra la consulta', comprobante: 'Pedir el comprobante', saldo: 'Recordatorio del saldo', vence: 'Aviso: vence la tarifa de la cotización' }[c.borrador_tipo] || 'Borrador';
+    const etiquetaBorrador = { saludo: 'Solo saludó: saludo con lo que hace Paybe', visita: 'Visita a la oficina: lo que hablaron, para mandárselo por WhatsApp', cierre: '1.5 · 3 días sin respuesta: al mandarlo se cierra la consulta', cierre_propuesta: '2.2 · Propuesta sin respuesta: al mandarlo se cierra la consulta', listo: '1.3 · Ya dio todo para cotizar', sena_recibida: '3.3 · Recibimos tu seña', preguntas: ia.hayIA() ? 'La IA armó un solo mensaje con todo lo que falta' : 'Preguntas para cotizar (sin IA: fijate que sea una consulta)', recordatorio: 'No contestó en 20 h: recordatorio (una sola vez)', seguimiento: 'Seguimiento de la cotización', repregunta: 'Contestó una parte: le pedimos lo que falta', presupuesto_bajo: 'Respuesta estándar: presupuesto bajo', sena: '3.2 · Venció la tarifa sin seña: al mandarlo se cierra la consulta', comprobante: 'Pedir el comprobante', saldo: 'Recordatorio del saldo', vence: 'Aviso: vence la tarifa de la cotización', prop_confirma_si: '2.3 · Dijo que sí: confirmar con cuál viaje', prop_cual: '2.3 · Dijo que sí: ¿con cuál avanza?', prop_si_ok: '2.4 · Confirmó: pasa a Oportunidad', prop_ajustes: '2.5 · Pide cambios: resumen para que confirme', prop_ajustes_ok: '2.6 · Confirmó los ajustes: se recotiza', prop_motivo: '2.7 · No le interesa: ¿qué no le cerró?', prop_cierre: '2.8 · No le interesa: cierre' }[c.borrador_tipo] || 'Borrador';
     const chat = await canales.canalDe(c.id), puedeIG = !!chat?.puede;
     const borrador = c.borrador ? `<div class="card" style="border:2px solid var(--azul)"><span class="chip">${etiquetaBorrador} · revisalo y mandalo</span>
       <form method=post action=/caso/${c.id}/enviar style="margin-top:10px"><textarea name=texto id=borrador rows=${Math.min(14, 3 + (c.borrador.match(/\n/g) || []).length)}>${esc(c.borrador)}</textarea>
@@ -686,6 +686,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
     await q(`update cotizaciones set estado='reemplazada' where destino_id=$1 and estado='mandada' and id<>$2`, [k.destino_id, k.id]);
     await q(`update cotizaciones set estado='mandada', enviada_en=now(), mandada=current_date, mandada_por=$2 where id=$1`, [k.id, por]);
     await q(`update destinos set estado='cotizado' where id=$1`, [k.destino_id]);
+    await q(`update casos set prop_paso=null, prop_cot=null, prop_ajustes=null, prop_vueltas=0 where id=$1`, [k.caso_id]); // propuesta nueva: la charla sobre la anterior arranca de cero
     await q(`update avisos set hecho=true where caso_id=$1 and texto='Está para cotizar'`, [k.caso_id]);
     const pendientes = await one(`select count(*)::int n from destinos where caso_id=$1 and estado='cotizando'`, [c.id]);
     if (c.fase === 'lead' && !pendientes.n) await q(`update casos set etapa='esperando', cotizando_por=null, cotizando_desde=null, actualizado=now() where id=$1`, [c.id]);
@@ -751,7 +752,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
     const c = await one('select c.*, p.nombre from casos c join personas p on p.id=c.persona_id where c.id=$1', [kk.caso_id]);
     const d = await one('select * from destinos where id=$1', [kk.destino_id]);
     if (req.body.como === 'chat') {
-      try { await canales.enviar(c.id, textoPropuesta(c, d, `${req.protocol}://${req.get('host')}/c/${kk.token}`, kk, await reglas.mensajes())); }
+      try { await canales.enviar(c.id, textoPropuesta(c, d, `${req.protocol}://${req.get('host')}/c/${kk.token}`, kk, await reglas.mensajes()), { marca: 'crm' }); }
       catch (e) { await log(c.id, 'CRM', 'No se pudo mandar la propuesta: ' + e.message); return res.redirect(`/cotizacion/${kk.id}/propuesta`); }
     }
     const por = req.body.como === 'chat' ? (await canales.canalDe(c.id))?.nombre || 'chat' : 'a mano';
@@ -784,7 +785,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
     const link = `${req.protocol}://${req.get('host')}/c/${kk.token}`;
     if (accion === 'mandar_chat') {
       const texto = textoPropuesta(c, d, link, kk, await reglas.mensajes());
-      try { await canales.enviar(c.id, texto); }
+      try { await canales.enviar(c.id, texto, { marca: 'crm' }); }
       catch (e) { await log(c.id, 'CRM', 'No se pudo mandar la propuesta: ' + e.message); return res.redirect(`/destino/${k.destino_id}/cotizar`); }
     }
     await marcarMandada(req, kk, c, d, accion === 'mandar_chat' ? (await canales.canalDe(c.id))?.nombre || 'chat' : 'a mano');
@@ -797,36 +798,9 @@ module.exports = function (app, { wrap, page, log, hace }) {
     const k = await one('select * from cotizaciones where id=$1 and caso_id=$2', [req.body.cotizacion, c.id]);
     if (!k) return res.redirect('/caso/' + c.id);
     const d = await one('select * from destinos where id=$1', [k.destino_id]);
-    if (req.body.tipo === 'si') {
-      await q(`update cotizaciones set estado='aceptada', resultado='vendió' where id=$1`, [k.id]);
-      await q(`update destinos set estado='eligio' where id=$1`, [k.destino_id]);
-      await q(`update cotizaciones set estado='reemplazada' where destino_id=$1 and estado='borrador'`, [k.destino_id]);
-      const otros = await q(`select * from destinos where caso_id=$1 and id<>$2 and estado not in ('descartado','eligio')`, [c.id, k.destino_id]);
-      if (c.tipo_destinos === 'distintos' && otros.length) { // otro viaje: se separa solo en una consulta nueva
-        const n = await one(`insert into casos(persona_id,cuantos,salida,presupuesto,confirma,servicio,destino,etapa,viene_de) values($1,$2,$3,$4,$5,$6,$7,'para_cotizar',$8) returning id`, [c.persona_id, c.cuantos, c.salida, c.presupuesto, c.confirma, c.servicio, otros.map(o => o.nombre).join(' / '), c.id]);
-        await q(`update destinos set caso_id=$1 where id = any($2::int[])`, [n.id, otros.map(o => o.id)]);
-        await q(`update cotizaciones set caso_id=$1 where destino_id = any($2::int[])`, [n.id, otros.map(o => o.id)]);
-        await log(n.id, 'CRM', `Consulta separada sola: es otro viaje (viene de la consulta ${c.id}).`);
-        await log(c.id, 'CRM', `${otros.map(o => o.nombre).join(', ')} se pasó a una consulta nueva porque es otro viaje.`);
-      } else {
-        await q(`update destinos set estado='no_eligio' where caso_id=$1 and id<>$2 and estado not in ('descartado','eligio')`, [c.id, k.destino_id]);
-        await q(`update cotizaciones set estado='no_eligio' where caso_id=$1 and estado='mandada'`, [c.id]);
-      }
-      await q(`update casos set fase='oportunidad', etapa='le_intereso', destino=$1, total=$2, borrador=null, borrador_tipo=null, actualizado=now() where id=$3`, [d?.nombre, k.precio_pp, c.id]);
-      await log(c.id, req.session.quien, `Dijo que sí a ${d?.nombre} (v${k.version}). Lead Convertido: pasa a Oportunidad.`);
-      await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [c.id, 'Dijo que sí: mandarle los datos para la seña']);
-      return res.redirect('/caso/' + c.id);
-    }
-    if (req.body.tipo === 'ajustes' || req.body.tipo === 'recotizar') {
-      const re = req.body.tipo === 'recotizar'; // confirmó, pero cambió el precio: misma propuesta, tarifa y validez nuevas
-      const ver = (await one('select coalesce(max(version),0)+1 v from cotizaciones where destino_id=$1', [k.destino_id])).v;
-      await q(`insert into cotizaciones(caso_id,destino_id,viaje,viaja,cuantos,version,estado,items,sena_pct,no_incluye,valida_hasta,base_id,inicio,quien,mandada,moneda)
-        values($1,$2,$3,$4,$5,$6,'borrador',$7,$8,$9,$10,$11,now(),$12,null,$13)`, [c.id, k.destino_id, k.viaje, k.viaja, k.cuantos, ver, JSON.stringify(k.items || []), k.sena_pct, k.no_incluye, re ? null : k.valida_hasta, k.id, req.session.quien, k.moneda || 'USD']);
-      await q(`update destinos set estado=$2 where id=$1`, [k.destino_id, re ? 'recotizar' : 'cotizando']);
-      await q(`update casos set etapa=$1, cotizando_por=$2, cotizando_desde=now(), actualizado=now() where id=$3`, [re ? 'recotizar' : 'cotizando', req.session.quien, c.id]);
-      await log(c.id, req.session.quien, re ? `Dijo que sí a ${d?.nombre}, pero cambió el precio: se arma la v${ver} con la tarifa nueva. Pasa a Recotizar.` : `Pidió ajustes en ${d?.nombre}: se arma la v${ver}. Vuelve a Cotizando.`);
-      return res.redirect(`/destino/${k.destino_id}/cotizar`);
-    }
+    const resp = require('./respuestas');
+    if (req.body.tipo === 'si') { await resp.convertir(c.id, k.id, req.session.quien); return res.redirect('/caso/' + c.id); }
+    if (req.body.tipo === 'ajustes' || req.body.tipo === 'recotizar') { await resp.reabrir(c.id, k.id, req.session.quien, { recotizar: req.body.tipo === 'recotizar' }); return res.redirect(`/destino/${k.destino_id}/cotizar`); }
     res.redirect('/caso/' + c.id);
   }));
 
