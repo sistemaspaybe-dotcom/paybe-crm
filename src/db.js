@@ -233,6 +233,17 @@ async function migrar() {
   await q("insert into ajustes(clave,valor) values('migracion_etapas_v4', now()::text)");
 }
 async function limpiezas() {
+  // prueba de Sofi (2/12): Tronador vuelve a Falta la seña para probar mandar el comprobante por el chat
+  if (!await one("select 1 from ajustes where clave='tronador_falta_sena_0212'")) try {
+    const c = await one(`select c.* from casos c join personas p on p.id=c.persona_id where c.id=72 and p.nombre='Tronador' and c.fase='baja'`);
+    if (c) {
+      await q(`update casos set fase='oportunidad', etapa='falta_sena', baja_desde=null, baja_etapa=null, motivo_baja=null, datos_sena_en=now(), borrador=null, borrador_tipo=null, actualizado=now() where id=72`);
+      await q(`update cotizaciones set valida_hasta=current_date + 3 where caso_id=72 and estado='aceptada'`);
+      await q(`update destinos set estado='eligio' where caso_id=72 and nombre='Tailandia'`);
+      await q(`insert into actividad(caso_id,quien,texto) values(72,'CRM','Prueba: vuelve a Falta la seña (tarifa válida 3 días más) para probar el comprobante por el chat.')`);
+    }
+    await q("insert into ajustes(clave,valor) values('tronador_falta_sena_0212','1')");
+  } catch (e) { console.error('Tronador falta seña:', e.message); }
   // prueba de Sofi (2/12): simular que a Tronador se le venció la tarifa sin pagar la seña
   if (!await one("select 1 from ajustes where clave='simular_vencida_tronador_0212'")) try {
     await q(`update cotizaciones set valida_hasta=current_date - 1 where caso_id=72 and estado='aceptada'`);

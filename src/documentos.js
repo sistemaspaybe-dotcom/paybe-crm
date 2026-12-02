@@ -27,6 +27,8 @@ function recibido({ mid, mime, nombre, bajar }) {
   });
 }
 
+// '2.433' o '2.433,50' (como se escribe acá) o 2433.5 → número
+const montoDe = v => { if (typeof v === 'number') return v || null; let t = String(v ?? '').replace(/[^\d.,]/g, ''); if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(t)) t = t.replace(/\./g, '').replace(',', '.'); else t = t.replace(',', '.'); return Number(t) || null; };
 async function leer(docId) {
   const ia = require('./ia');
   if (!ia.hayIA()) return;
@@ -39,6 +41,7 @@ async function leer(docId) {
  "nombre": nombres de la persona como figuran, "apellido": apellidos como figuran,
  "numero": número de documento o pasaporte, "nacimiento": "AAAA-MM-DD", "vencimiento": "AAAA-MM-DD",
  "nacionalidad": texto, "pais_visa": si es una visa, de qué país,
+ "monto": si es un comprobante de pago, el importe transferido como número (sin símbolos), "moneda": si es un comprobante, "USD" o "ARS",
  "legible": true si se lee bien; false si está borroso, cortado o no se ven los datos}` }], 800);
   const tipo = TIPOS.includes(r?.tipo) ? r.tipo : 'Otro';
   const nombre = [r?.nombre, r?.apellido].filter(x => x && String(x).trim()).join(' ').trim();
@@ -57,7 +60,8 @@ async function leer(docId) {
     }
   }
   await q('update documentos set tipo=$1, persona_id=$2, vence=$3 where id=$4', [tipo, persona?.id || null, fechaOk(r?.vencimiento), d.id]);
-  if (tipo === 'Comprobante') await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [d.caso_id, 'Llegó un comprobante de pago por el chat: revisalo y cargá la seña (o el pago)']);
+  if (tipo === 'Comprobante' && !await require('./respuestas').comprobanteSena(d.caso_id, { monto: montoDe(r?.monto), moneda: r?.moneda }))
+    await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [d.caso_id, 'Llegó un comprobante de pago por el chat: revisalo y cargá el pago']);
   const datos = [r?.numero && 'n° ' + r.numero, fechaOk(r?.nacimiento) && 'nació ' + r.nacimiento, fechaOk(r?.vencimiento) && 'vence ' + r.vencimiento, r?.pais_visa && 'visa de ' + r.pais_visa].filter(Boolean).join(', ');
   await anotar(d.caso_id, persona
     ? `La IA leyó ${tipo === 'DNI' ? 'el DNI' : tipo === 'Pasaporte' ? 'el pasaporte' : 'el documento (' + tipo.toLowerCase() + ')'} de ${nombre}${datos ? ': ' + datos : ''}. Quedó cargado en el pasajero.${r?.legible === false ? ' Ojo: no se lee del todo bien, revisalo.' : ''}`
