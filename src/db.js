@@ -233,6 +233,12 @@ async function migrar() {
   await q("insert into ajustes(clave,valor) values('migracion_etapas_v4', now()::text)");
 }
 async function limpiezas() {
+  // Tronador v2 de Tailandia: el cambio que pidió es sacar la asistencia (el de Filipinas era el de la v1)
+  if (!await one("select 1 from ajustes where clave='v2_tronador_0212'")) try {
+    await q(`update cotizaciones set cambio='Sacar la asistencia al viajero' where caso_id=72 and destino_id=31 and version=2`);
+    await q(`update cotizaciones set cambio='Recotizar solo Tailandia: sacar Filipinas' where caso_id=72 and destino_id=31 and version=1`);
+    await q("insert into ajustes(clave,valor) values('v2_tronador_0212','1')");
+  } catch (e) { console.error('v2 Tronador:', e.message); }
   if (!await one("select 1 from ajustes where clave='accion_tronador_0212'")) try {
     await q(`update cotizaciones set cambio='Recotizar solo Tailandia: sacar Filipinas' where caso_id=72 and cambio='Solo Tailandia, sin Filipinas'`);
     await q("insert into ajustes(clave,valor) values('accion_tronador_0212','1')");
