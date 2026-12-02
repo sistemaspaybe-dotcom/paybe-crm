@@ -47,6 +47,18 @@ Devolvé SOLO un JSON: {"viajes": [{"id": número, "necesita": true | false | nu
   }
 }
 
+// la misma consulta, para un destino suelto mientras se escribe en la ficha (con memoria para no preguntar dos veces)
+const memoVisa = new Map();
+async function visaPara(destino, salida) {
+  const k = (destino + '|' + (salida || '')).toLowerCase().trim();
+  if (memoVisa.has(k)) return memoVisa.get(k);
+  if (!hayIA()) return null;
+  const r = await preguntarIA(`Una agencia de viajes de Argentina. El pasajero viaja con pasaporte argentino a "${String(destino).slice(0, 80)}", saliendo desde "${String(salida || 'Buenos Aires').slice(0, 60)}". ¿Necesita tramitar una visa (o autorización tipo ESTA, eTA o ETIAS) antes de viajar? Tené en cuenta las escalas típicas. Si no estás seguro, necesita null. Devolvé SOLO un JSON: {"necesita": true | false | null, "nota": "muy corto, ej. 'Visa de turista de EE.UU.' o 'Argentinos no necesitan visa'"}`, 300);
+  const v = typeof r?.necesita === 'boolean' ? { necesita: r.necesita, nota: txt(r.nota) } : null;
+  if (v) memoVisa.set(k, v);
+  return v;
+}
+
 async function hiloDe(casoId) {
   const msgs = await q('select entrante, texto from (select * from mensajes where caso_id=$1 order by creado desc limit 60) m order by creado', [casoId]);
   const chats = await q('select texto from chats where caso_id=$1 order by creado', [casoId]);
@@ -356,4 +368,4 @@ ${(await q('select texto from chats where caso_id=$1 order by creado', [casoId])
   await anotar(casoId, 'La IA leyó las notas de la visita y armó el WhatsApp con lo que hablaron' + (faltan.length ? ' y lo que falta.' : '.'));
 }
 
-module.exports = { chequearVisas, preguntarIA, visita, mandarAuto, clasificar, hayIA, programar, analizar, ponerSemaforo, revisarRecordatorios, revisarSeguimientos, enCola };
+module.exports = { visaPara, chequearVisas, preguntarIA, visita, mandarAuto, clasificar, hayIA, programar, analizar, ponerSemaforo, revisarRecordatorios, revisarSeguimientos, enCola };
