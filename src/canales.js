@@ -21,7 +21,7 @@ const marcarBot = mid => require('./db').q(`update mensajes set auto='bot' where
 // marca: 'crm' para los mensajes que manda el CRM con un botón (la propuesta): no cuentan como charla a mano del equipo
 // un texto con líneas "———" sale como varios mensajes, uno por parte (ej. los datos de la seña en 3)
 async function enviar(casoId, texto, opts = {}) {
-  const partes = String(texto || '').split(/\s*\n———\n\s*/).map(x => x.trim()).filter(Boolean);
+  const partes = String(texto || '').split(/\s*\n[ \t\r]*———[ \t\r]*\n\s*/).map(x => x.trim()).filter(Boolean);
   let r; for (const p of partes) r = await enviarUno(casoId, p, opts);
   return r;
 }
