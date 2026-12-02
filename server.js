@@ -31,7 +31,11 @@ app.use(cookieSession({ name: 's', secret: process.env.SESSION_SECRET || 'cambia
 const wrap = f => (req, res, next) => Promise.resolve(f(req, res, next)).catch(next);
 const page = (req, res, titulo, body, activo) => res.send(layout(titulo, body, { quien: req.session.quien, activo }));
 const hace = d => { const m = Math.round((Date.now() - new Date(d)) / 60e3); return m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} d`; };
-const log = (caso_id, quien, texto) => q('insert into actividad(caso_id,quien,texto) values($1,$2,$3)', [caso_id, quien, texto]);
+const log = async (caso_id, quien, texto) => {
+  await q('insert into actividad(caso_id,quien,texto) values($1,$2,$3)', [caso_id, quien, texto]);
+  // el primero del equipo que hace algo con la consulta queda como quien la lleva (se puede cambiar en la ficha)
+  if (EQUIPO.includes(quien)) await q('update casos set responsable=$1 where id=$2 and responsable is null', [quien, caso_id]);
+};
 
 // ---- login ----
 app.get('/entrar', (req, res) => res.send(`<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><style>body{font:16px system-ui;background:#FBF0EC;display:grid;place-items:center;height:100vh;margin:0;color:#1F3A4D}form{background:#fff;padding:28px;border-radius:16px;display:grid;gap:12px;width:300px;border:1px solid #E8DCD6}input,select,button{font:inherit;padding:10px;border-radius:10px;border:1px solid #E8DCD6}button{background:#D8626B;color:#fff;font-weight:700;border:0}</style>
@@ -72,7 +76,7 @@ const accionesFila = c => c.fase !== 'lead' ? '' : `<div style="display:grid;gap
       <button name=motivo value=personal style="text-align:left" onclick="return confirm('¿Es un contacto personal de Sol? Se borran sus mensajes del CRM y no vuelve a entrar nada de este contacto.')">Personal (de Sol)</button>
       <button name=motivo value=no_consulta style="text-align:left">No es una consulta</button><button name=motivo value=proveedor style="text-align:left">Proveedor u otra agencia</button><button name=motivo value=spam style="text-align:left">Spam o publicidad</button></form></details>
   ${sePuedeBorrar(c) ? `<form method=post action=/caso/${c.id}/borrar onsubmit="return confirm('¿Borrar esta conversación del CRM? No se puede deshacer. (Si es un cliente que no contesta, usá Perdido en la ficha.)')"><button style="padding:5px 12px;font-size:13px;color:#B84A53;white-space:nowrap">🗑 Borrar</button></form>` : ''}</div>`;
-const filaCaso = c => `<tr class="${c.fase !== 'baja' && ['nueva', 'te_toca'].includes(conv.estadoChat(c)) ? 'fila-toca' : ''}"><td style="width:88px;text-align:center" title="${CANALES[canalDe(c)][0]}">${LOGOS[canalDe(c)]}<div class=mut style="font-size:11px;margin-top:2px">${CANALES[canalDe(c)][0]}</div></td><td style="min-width:170px"><a href="/caso/${c.id}"><b>${c.origen === 'Demo' ? '🧪 ' : ''}${esc(c.nombre)}</b></a>${chipSugerencia(c)}</td>
+const filaCaso = c => `<tr class="${c.fase !== 'baja' && ['nueva', 'te_toca'].includes(conv.estadoChat(c)) ? 'fila-toca' : ''}"><td style="width:88px;text-align:center" title="${CANALES[canalDe(c)][0]}">${LOGOS[canalDe(c)]}<div class=mut style="font-size:11px;margin-top:2px">${CANALES[canalDe(c)][0]}</div></td><td style="min-width:170px"><a href="/caso/${c.id}"><b>${c.origen === 'Demo' ? '🧪 ' : ''}${esc(c.nombre)}</b></a><div class="mut${c.responsable ? '' : ' sin-resp'}" style="font-size:12px;margin-top:2px">👤 ${c.responsable ? esc(c.responsable) : 'sin asignar'}</div>${chipSugerencia(c)}</td>
   <td style="min-width:150px"${!(c.dests || []).some(d => d && d.nombre) && !c.destino && !c.servicio ? ' class=sin-dest' : ''}>${chipsDestinos(c) || (c.destino ? `<span class=chip>${esc(c.destino)}</span>` : '<span class=mut>—</span>')}${c.servicio || c.cuantos ? `<div class=mut style="font-size:12px;margin-top:3px">${esc([c.servicio, c.cuantos].filter(Boolean).join(' · '))}</div>` : ''}</td>
   <td style="max-width:380px">${c.u_texto != null ? `<a href="/caso/${c.id}" style="color:inherit;text-decoration:none;display:block"><span class=mut style="font-size:13px">${c.u_entrante ? esc(String(c.nombre || '').split(' ')[0]) + ':' : 'Vos:'}</span> <span style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(String(c.u_texto).slice(0, 200))}</span></a>` : `<span class=mut>${esc(c.destino || c.servicio || '—')}</span>`}</td>
   <td style="min-width:180px">${queHago(c)}</td>
@@ -135,7 +139,7 @@ async function lista(req, res, fase, titulo, ruta) {
 tr.fila-toca{background:#FFF6F5}tr.fila-toca>td:first-child{box-shadow:inset 4px 0 0 #B84A53}
 @media(max-width:760px){.camino{overflow:visible;margin:0}.camino .fila{min-width:0;display:block}.camino .descs{display:none}.camino .col{display:contents}
 .etapas a{clip-path:none !important;margin:0 !important;height:auto;flex-direction:row;gap:6px;padding:8px 12px !important;border-radius:999px !important}.etapas a b{display:inline;font-size:15px}
-tr.fila-toca>td:first-child{box-shadow:none}tr.fila-toca{box-shadow:inset 3px 0 0 #B84A53;padding-left:6px !important}table.lista td.sin-dest{display:none !important}.segm .toca{padding:2px 8px}.solo-pc{display:none}.segm a{white-space:nowrap;padding:8px 4px !important;font-size:12.5px !important}.segm{gap:2px !important}}
+tr.fila-toca>td:first-child{box-shadow:none}tr.fila-toca{box-shadow:inset 3px 0 0 #B84A53;padding-left:6px !important}table.lista td.sin-dest{display:none !important}.segm .toca{padding:2px 8px}.solo-pc{display:none}.sin-resp{display:none !important}.segm a{white-space:nowrap;padding:8px 4px !important;font-size:12.5px !important}.segm{gap:2px !important}}
 </style><div class=camino><div class="fila etapas">${pasos.map(([k, t, n], i) => `<div class="col ${k === 'todos' || k === 'perdidos' ? k : ''}"><a class="${cls(k, i, n)}" href="${urlDe(k)}" title="${esc(QUE_P[k] || t)}"><b>${n}</b><span>${esc(t)}</span></a></div>`).join('')}</div>
 <div class="fila descs">${pasos.map(([k, t, n], i) => `<div class="col ${k === 'todos' || k === 'perdidos' ? k : ''} ${sel(k) ? 'sel' : ''} ${n || k === 'todos' ? '' : 'cero'}">${esc(QUE_P[k] || '')}</div>`).join('')}</div></div>
 <script>(()=>{const a=document.querySelector('.camino a.sel');if(!a)return;for(const e of [document.querySelector('.camino .etapas'),document.querySelector('.camino')])if(e&&e.scrollWidth>e.clientWidth+2){e.scrollLeft=a.getBoundingClientRect().left-e.getBoundingClientRect().left+e.scrollLeft-e.clientWidth/2+a.offsetWidth/2;break}})()</script><div class=etapa-desc>${esc(QUE_P[orden.includes(f) || f === 'perdidos' ? f : 'todos'] || '')}</div>`;
@@ -205,6 +209,7 @@ app.post('/nuevo', wrap(async (req, res) => {
   if (!p) p = await one('insert into personas(nombre,whatsapp,mail,origen) values($1,$2,$3,$4) returning id', [b.nombre, b.whatsapp, b.mail, b.origen]);
   const c = await one('insert into casos(persona_id,destino,servicio,fechas,cuantos,presupuesto,atendio) values($1,$2,$3,$4,$5,$6,$7) returning id', [p.id, b.destino, b.servicio || null, b.fechas, b.cuantos, b.presupuesto, EQUIPO.includes(b.atendio) ? b.atendio : null]);
   if (b.origen === 'Oficina' && b.destino) await q('insert into destinos(caso_id,nombre) values($1,$2)', [c.id, b.destino]);
+  if (EQUIPO.includes(b.atendio)) await q('update casos set responsable=$1 where id=$2', [b.atendio, c.id]);
   await log(c.id, req.session.quien, b.origen === 'Oficina' ? `Lead creado: visita a la oficina${EQUIPO.includes(b.atendio) ? ', la atendió ' + b.atendio : ''}.` : `Lead creado (${b.origen}).`);
   const notas = String(b.notas || '').trim();
   if (notas) { // notas de la reunión (Granola): quedan en la ficha, la IA completa los datos y arma el mensaje de WhatsApp
