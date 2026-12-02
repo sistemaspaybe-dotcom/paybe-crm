@@ -126,7 +126,8 @@ alter table casos add column if not exists nps_en timestamptz;
 alter table casos add column if not exists encuesta_token text;
 alter table casos add column if not exists visa text;
 alter table casos add column if not exists responsable text;
-alter table casos add column if not exists baja_etapa text; -- en qué etapa estaba cuando se cayó -- quién del equipo lleva la consulta -- no_necesita | tiene | tramitamos
+alter table casos add column if not exists baja_etapa text;
+alter table mensajes add column if not exists documento_id int; -- archivo que vino en el mensaje (guardado en documentos) -- en qué etapa estaba cuando se cayó -- quién del equipo lleva la consulta -- no_necesita | tiene | tramitamos
 alter table casos add column if not exists visa_pide boolean; -- la IA ve que el destino pide visa
 alter table casos add column if not exists sena_seguimiento_en timestamptz;
 alter table cotizaciones add column if not exists moneda text default 'USD';

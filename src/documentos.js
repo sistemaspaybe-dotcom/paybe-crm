@@ -1,0 +1,73 @@
+// Documentos que el cliente manda por el chat (WhatsApp o Instagram) cuando ya es Oportunidad o Cliente:
+// se guardan solos en el CRM y la IA los lee (pasaporte, DNI, visa…): crea o completa al pasajero con nombre,
+// número, nacimiento y vencimiento, y deja el documento colgado de esa persona. Todo queda anotado en la actividad.
+const { q, one } = require('./db');
+
+const TIPOS = ['Pasaporte', 'DNI', 'Visa', 'Partida de nacimiento', 'Autorización de viaje (menores)', 'Certificado de vacunas', 'Comprobante', 'Otro'];
+const anotar = (casoId, texto) => q('insert into actividad(caso_id,quien,texto) values($1,$2,$3)', [casoId, 'IA', texto]);
+const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+const fechaOk = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? v : null;
+
+let cola = Promise.resolve();
+const enCola = f => (cola = cola.then(f).catch(e => console.error('Documentos:', e.message)));
+
+// mensaje con un adjunto: si la consulta está en Oportunidad o Cliente, se baja y se lee
+function recibido({ mid, mime, nombre, bajar }) {
+  enCola(async () => {
+    if (!/^image\/(jpeg|png|webp|gif)|^application\/pdf/.test(mime || '')) return;
+    const m = await one('select m.id, m.caso_id, c.fase from mensajes m join casos c on c.id=m.caso_id where m.mid=$1', [mid]);
+    if (!m || !['oportunidad', 'venta'].includes(m.fase)) return;
+    const buf = await bajar();
+    if (!buf || !buf.length || buf.length > 10e6) return;
+    if (buf.mime && /^image\/(jpeg|png|webp|gif)|^application\/pdf/.test(buf.mime)) mime = buf.mime.split(';')[0];
+    const d = await one(`insert into documentos(caso_id,tipo,nombre,mime,datos) values($1,'Sin revisar',$2,$3,$4) returning id`, [m.caso_id, String(nombre || (mime.includes('pdf') ? 'documento.pdf' : 'foto.jpg')).slice(0, 200), mime, buf]);
+    await q('update mensajes set documento_id=$1 where id=$2', [d.id, m.id]);
+    await anotar(m.caso_id, 'Llegó un archivo por el chat: quedó guardado en Documentos.');
+    await leer(d.id).catch(e => anotar(m.caso_id, 'La IA no pudo leer el archivo: ' + e.message));
+  });
+}
+
+async function leer(docId) {
+  const ia = require('./ia');
+  if (!ia.hayIA()) return;
+  const d = await one('select * from documentos where id=$1', [docId]); if (!d) return;
+  const archivo = d.mime === 'application/pdf'
+    ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: d.datos.toString('base64') } }
+    : { type: 'image', source: { type: 'base64', media_type: d.mime, data: d.datos.toString('base64') } };
+  const r = await ia.preguntarIA([archivo, { type: 'text', text: `Es un archivo que un cliente de una agencia de viajes mandó por chat. Decí qué es y, si es un documento de identidad o de viaje, copiá los datos tal como figuran. No inventes nada: lo que no se lee, null. Devolvé SOLO un JSON:
+{"tipo": uno de ${JSON.stringify(TIPOS)},
+ "nombre": nombres de la persona como figuran, "apellido": apellidos como figuran,
+ "numero": número de documento o pasaporte, "nacimiento": "AAAA-MM-DD", "vencimiento": "AAAA-MM-DD",
+ "nacionalidad": texto, "pais_visa": si es una visa, de qué país,
+ "legible": true si se lee bien; false si está borroso, cortado o no se ven los datos}` }], 800);
+  const tipo = TIPOS.includes(r?.tipo) ? r.tipo : 'Otro';
+  const nombre = [r?.nombre, r?.apellido].filter(x => x && String(x).trim()).join(' ').trim();
+  let persona = null;
+  if (nombre && !['Comprobante', 'Otro'].includes(tipo)) {
+    // ¿ya es pasajero de este viaje? por número o por nombre; si no, se crea y se suma al viaje
+    const ps = await q('select p.* from caso_pasajeros cp join personas p on p.id=cp.persona_id where cp.caso_id=$1', [d.caso_id]);
+    const titular = await one('select p.* from casos c join personas p on p.id=c.persona_id where c.id=$1', [d.caso_id]);
+    const n = norm(nombre), parecido = p => { const a = norm(p.nombre).split(' '), b = n.split(' '); return a.filter(x => x.length > 2 && b.includes(x)).length >= 2; };
+    persona = ps.find(p => r.numero && norm(p.documento) === norm(r.numero)) || ps.find(parecido) || (parecido(titular) ? titular : null);
+    if (!persona) persona = await one(`insert into personas(nombre,origen) values($1,'Pasajero') returning *`, [nombre]);
+    await q('insert into caso_pasajeros(caso_id,persona_id) values($1,$2) on conflict do nothing', [d.caso_id, persona.id]);
+    if (['Pasaporte', 'DNI'].includes(tipo)) {
+      await q(`update personas set nacimiento=coalesce(nacimiento,$1), documento=coalesce(documento,$2) where id=$3`, [fechaOk(r.nacimiento), r.numero ? String(r.numero).slice(0, 40) : null, persona.id]);
+      if (persona.origen === 'Pasajero' && norm(persona.nombre) !== n) await q('update personas set nombre=$1 where id=$2', [nombre, persona.id]); // como figura en el documento
+    }
+  }
+  await q('update documentos set tipo=$1, persona_id=$2, vence=$3 where id=$4', [tipo, persona?.id || null, fechaOk(r?.vencimiento), d.id]);
+  const datos = [r?.numero && 'n° ' + r.numero, fechaOk(r?.nacimiento) && 'nació ' + r.nacimiento, fechaOk(r?.vencimiento) && 'vence ' + r.vencimiento, r?.pais_visa && 'visa de ' + r.pais_visa].filter(Boolean).join(', ');
+  await anotar(d.caso_id, persona
+    ? `La IA leyó ${tipo === 'DNI' ? 'el DNI' : tipo === 'Pasaporte' ? 'el pasaporte' : 'el documento (' + tipo.toLowerCase() + ')'} de ${nombre}${datos ? ': ' + datos : ''}. Quedó cargado en el pasajero.${r?.legible === false ? ' Ojo: no se lee del todo bien, revisalo.' : ''}`
+    : tipo === 'Comprobante' ? 'La IA ve un comprobante de pago en el chat: revisalo y cargá el pago.' : `La IA no ve un documento de un pasajero en el archivo (${tipo.toLowerCase()}). Quedó guardado en Documentos.`);
+  // vence antes de volver (o en menos de 6 meses después de la vuelta): aviso
+  if (persona && tipo === 'Pasaporte' && fechaOk(r?.vencimiento)) {
+    const c = await one('select vuelve, sale from casos where id=$1', [d.caso_id]);
+    const ref = c?.vuelve || c?.sale;
+    if (ref && new Date(r.vencimiento) < new Date(new Date(ref).getTime() + 182 * 864e5))
+      await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [d.caso_id, `El pasaporte de ${nombre} vence el ${r.vencimiento}: tiene que tener 6 meses de vigencia después de la vuelta`]);
+  }
+}
+
+module.exports = { recibido, leer, TIPOS };
