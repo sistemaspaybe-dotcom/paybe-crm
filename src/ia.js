@@ -202,7 +202,7 @@ ${hilo}
     }
     return;
   }
-  const mensaje = txt(d.mensaje) ? String(d.mensaje).trim().slice(0, 950) : null;
+  const mensaje = txt(d.mensaje) ? String(d.mensaje).trim().slice(0, 3500) : null;
   // 3 · si falta algo, se le pregunta. La primera vez, todo junto; después, solo lo que sigue faltando
   if ((repreguntar || modoPreguntar) && d.aporta === false && await one('select 1 from mensajes where caso_id=$1 and not entrante limit 1', [c.id])) {
     await anotar(c.id, 'Escribió, pero sin datos nuevos ("' + String((await one('select texto from mensajes where caso_id=$1 and entrante order by creado desc limit 1', [c.id]))?.texto || '').slice(0, 60) + '"): no se le manda nada solo. Te toca responder.');
