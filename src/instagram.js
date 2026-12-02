@@ -99,10 +99,21 @@ async function enviar(igsid, texto, { agente = false } = {}) {
   if (String(igsid).startsWith('demo-')) return 'demo-out-' + Date.now(); // consultas de prueba: no sale nada a Instagram
   if (STAGING) throw new Error('Staging: no se manda nada a Instagram');
   const t = await token(); if (!t) throw new Error('Falta IG_ACCESS_TOKEN');
-  const r = await fetch(API + '/me/messages', { method: 'POST', headers: { Authorization: 'Bearer ' + t, 'content-type': 'application/json' },
-    body: JSON.stringify({ recipient: { id: String(igsid) }, message: { text: String(texto).slice(0, 1000) }, ...(agente ? { messaging_type: 'MESSAGE_TAG', tag: 'HUMAN_AGENT' } : {}) }) }).then(r => r.json());
-  if (r.error) throw new Error(agente ? 'Instagram no dejó responder después de 24 h (' + (r.error.message || 'falta el permiso Human Agent') + '). Mandalo desde la app.' : r.error.message || 'Instagram no dejó mandar el mensaje');
-  return r.message_id || r.mid || null;
+  // Instagram corta en 1000 caracteres: un mensaje largo sale en partes, cortando entre párrafos o renglones
+  const partes = [];
+  for (const linea of String(texto).split('\n')) {
+    const ult = partes[partes.length - 1];
+    if (ult !== undefined && (ult + '\n' + linea).length <= 990) partes[partes.length - 1] = ult + '\n' + linea;
+    else for (let i = 0; i < Math.max(linea.length, 1); i += 990) partes.push(linea.slice(i, i + 990));
+  }
+  let primero = null;
+  for (const parte of partes.map(p => p.trim()).filter(Boolean)) {
+    const r = await fetch(API + '/me/messages', { method: 'POST', headers: { Authorization: 'Bearer ' + t, 'content-type': 'application/json' },
+      body: JSON.stringify({ recipient: { id: String(igsid) }, message: { text: parte }, ...(agente ? { messaging_type: 'MESSAGE_TAG', tag: 'HUMAN_AGENT' } : {}) }) }).then(r => r.json());
+    if (r.error) throw new Error(agente ? 'Instagram no dejó responder después de 24 h (' + (r.error.message || 'falta el permiso Human Agent') + '). Mandalo desde la app.' : r.error.message || 'Instagram no dejó mandar el mensaje');
+    primero = primero || r.message_id || r.mid || null;
+  }
+  return primero;
 }
 
 // ---- camino 1: aviso de Meta ----
