@@ -134,6 +134,7 @@ alter table casos add column if not exists prop_paso text; -- respuesta a la pro
 alter table casos add column if not exists prop_cot int; -- la cotización de la que se está hablando
 alter table casos add column if not exists prop_ajustes text; -- los ajustes que pidió, en una lista
 alter table casos add column if not exists prop_vueltas int;
+alter table destinos add column if not exists motivo text; -- por qué no le interesó este destino (queda registrado)
 update mensajes set auto='crm' where auto is null and not entrante and texto like '%propuesta%/c/%'; -- la propuesta que manda el CRM no es charla a mano
 alter table destinos add column if not exists visa_necesita boolean; -- ¿pide visa? (lo chequea la IA, se puede cambiar)
 alter table destinos add column if not exists visa_tiene text; -- tiene | tramitamos
