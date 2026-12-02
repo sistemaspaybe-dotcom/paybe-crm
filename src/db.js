@@ -135,7 +135,7 @@ alter table casos add column if not exists prop_cot int; -- la cotización de la
 alter table casos add column if not exists prop_ajustes text; -- los ajustes que pidió, en una lista
 alter table casos add column if not exists prop_vueltas int;
 alter table casos add column if not exists prop_destino text; -- si los ajustes cambian el destino (ej. solo Tailandia), el nombre nuevo
-alter table destinos add column if not exists motivo text; -- por qué no le interesó este destino (queda registrado)
+alter table destinos add column if not exists baja_motivo text; -- por qué no le interesó este destino (queda registrado)
 update mensajes set auto='crm' where auto is null and not entrante and texto like '%propuesta%/c/%'; -- la propuesta que manda el CRM no es charla a mano
 alter table destinos add column if not exists visa_necesita boolean; -- ¿pide visa? (lo chequea la IA, se puede cambiar)
 alter table destinos add column if not exists visa_tiene text; -- tiene | tramitamos
@@ -231,6 +231,24 @@ async function migrar() {
   await q("insert into ajustes(clave,valor) values('migracion_etapas_v4', now()::text)");
 }
 async function limpiezas() {
+  // 2/12, una sola vez: Tronador (prueba de Sofi) pasó a "solo Tailandia" y se había renombrado el destino.
+  // Se deja "Tailandia + Filipinas" como estaba (con su v1) y Tailandia va como destino nuevo para cotizar.
+  if (!await one("select 1 from ajustes where clave='tronador_tailandia_0212'")) {
+    await q(`update destinos set baja_motivo=motivo where estado='descartado' and baja_motivo is null and motivo='Eligió seguir con otra opción'`);
+    const d = await one(`select d.* from destinos d join casos c on c.id=d.caso_id join personas p on p.id=c.persona_id where d.id=28 and c.id=72 and p.nombre='Tronador' and d.nombre='Tailandia'`);
+    if (d) {
+      const v2 = await one(`select * from cotizaciones where destino_id=28 and version=2 and estado='borrador'`);
+      const nd = await one(`insert into destinos(caso_id,nombre,ciudades,desde,hasta,salida,fechas,dias,fechas_tipo,mes,detalle,presupuesto_usd,presupuesto,preferencia,visa_necesita,visa_tiene,semaforo,estado)
+        select caso_id,'Tailandia',$2,desde,hasta,salida,fechas,dias,fechas_tipo,mes,detalle,presupuesto_usd,presupuesto,preferencia,visa_necesita,visa_tiene,semaforo,'semaforo' from destinos where id=28 returning id`, [JSON.stringify((d.ciudades || []).filter(x => /tailandia/i.test(x.nombre)))]);
+      await q(`update destinos set nombre='Tailandia + Filipinas', ciudades=$1, estado='descartado', baja_motivo='Cambió a Tailandia' where id=28`, [JSON.stringify([{ nombre: 'Tailandia', dias: null }, { nombre: 'Filipinas', dias: null }])]);
+      await q(`update cotizaciones set estado='no_eligio' where destino_id=28 and estado='mandada'`);
+      if (v2) await q(`update cotizaciones set destino_id=$1, version=1, viaje='Tailandia' where id=$2`, [nd.id, v2.id]);
+      await q(`update casos set etapa='para_cotizar', destino='Tailandia', cotizando_por=null, cotizando_desde=null where id=72`);
+      await q(`insert into actividad(caso_id,quien,texto) values(72,'CRM',$1)`, ['Cambió a Tailandia: va como destino nuevo para cotizar (arranca con los ítems de Tailandia + Filipinas v1). Tailandia + Filipinas queda guardado como "No le interesa", con su cotización.']);
+      await q(`update avisos set texto='Cotizar Tailandia (antes Tailandia + Filipinas): solo Tailandia, sin Filipinas' where caso_id=72 and not hecho and texto like 'Recotizar Tailandia%'`);
+    }
+    await q("insert into ajustes(clave,valor) values('tronador_tailandia_0212','1')");
+  }
   if (!await one("select 1 from ajustes where clave='visa_por_destino_0112'")) { // la visa pasó de la consulta a cada destino
     await q(`update destinos d set visa_tiene=c.visa, visa_necesita=true from casos c where c.id=d.caso_id and c.visa in ('tiene','tramitamos') and d.visa_tiene is null`);
     await q("insert into ajustes(clave,valor) values('visa_por_destino_0112','1')");
