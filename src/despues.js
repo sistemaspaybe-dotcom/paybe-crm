@@ -20,8 +20,19 @@ async function revisarSena() {
       and k.valida_hasta < (now() at time zone 'America/Argentina/Buenos_Aires')::date
       and not exists (select 1 from pagos g where g.caso_id=c.id and g.que='Seña')
       and not exists (select 1 from actividad a where a.caso_id=c.id and a.texto like '3.2%')`);
+  // si mandó un comprobante o escribió algo después de los datos de la seña, no se cierra solo: lo ve Sol
+  const ojo = async id => one(`select (exists (select 1 from documentos where caso_id=c.id and tipo='Comprobante')) comp,
+      (exists (select 1 from mensajes m where m.caso_id=c.id and m.entrante and m.creado > coalesce(c.datos_sena_en, c.actualizado))) escribio
+    from casos c where c.id=$1`, [id]);
   for (const r of rs) {
     const texto = reglas.completar(M.sena, { nombre: reglas.primerNombre(r.nombre), destino: r.dnombre || r.destino || 'el viaje' });
+    const o = await ojo(r.id);
+    if (o?.comp || o?.escribio) {
+      await q(`update casos set borrador=$1, borrador_tipo='sena', borrador_en=now(), sena_seguimiento_en=now() where id=$2`, [texto, r.id]);
+      await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [r.id, o.comp ? 'Venció la tarifa, pero mandó un comprobante: fijate si pagó la seña antes de cerrar' : 'Venció la tarifa y escribió después de los datos de la seña: fijate qué dijo antes de cerrar']);
+      await anotar(r.id, '3.2 · Venció la tarifa sin seña cargada, pero ' + (o.comp ? 'mandó un comprobante' : 'escribió algo') + ': no se cierra solo. Quedó armado el mensaje por si corresponde.');
+      continue;
+    }
     await q(`update casos set sena_seguimiento_en=now() where id=$1`, [r.id]);
     await anotar(r.id, '3.2 · Venció la tarifa sin seña: se le manda el último mensaje y la consulta se cierra.');
     await salirSolo(r.id, texto, 'sena', 'el cierre por seña vencida', 'Venció la tarifa y no llegó la seña: mandarle el mensaje y se cierra');
@@ -37,7 +48,8 @@ async function revisarVenceManana() {
     where c.fase='oportunidad' and c.etapa='falta_sena' and c.borrador is null
       and k.valida_hasta = (now() at time zone 'America/Argentina/Buenos_Aires')::date + 1
       and not exists (select 1 from pagos g where g.caso_id=c.id and g.que='Seña')
-      and not exists (select 1 from actividad a where a.caso_id=c.id and a.texto like '3.1 · Mañana vence%')`);
+      and not exists (select 1 from actividad a where a.caso_id=c.id and a.texto like '3.1 · Mañana vence%')
+      and not exists (select 1 from documentos dc where dc.caso_id=c.id and dc.tipo='Comprobante')`);
   for (const r of rs) {
     const texto = reglas.completar(M.vence_manana, { nombre: reglas.primerNombre(r.nombre), destino: r.dnombre || r.destino || 'el viaje' });
     await anotar(r.id, '3.1 · Mañana vence la tarifa sin seña: se le recuerda.');

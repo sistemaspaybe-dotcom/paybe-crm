@@ -57,6 +57,7 @@ async function leer(docId) {
     }
   }
   await q('update documentos set tipo=$1, persona_id=$2, vence=$3 where id=$4', [tipo, persona?.id || null, fechaOk(r?.vencimiento), d.id]);
+  if (tipo === 'Comprobante') await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [d.caso_id, 'Llegó un comprobante de pago por el chat: revisalo y cargá la seña (o el pago)']);
   const datos = [r?.numero && 'n° ' + r.numero, fechaOk(r?.nacimiento) && 'nació ' + r.nacimiento, fechaOk(r?.vencimiento) && 'vence ' + r.vencimiento, r?.pais_visa && 'visa de ' + r.pais_visa].filter(Boolean).join(', ');
   await anotar(d.caso_id, persona
     ? `La IA leyó ${tipo === 'DNI' ? 'el DNI' : tipo === 'Pasaporte' ? 'el pasaporte' : 'el documento (' + tipo.toLowerCase() + ')'} de ${nombre}${datos ? ': ' + datos : ''}. Quedó cargado en el pasajero.${r?.legible === false ? ' Ojo: no se lee del todo bien, revisalo.' : ''}`
