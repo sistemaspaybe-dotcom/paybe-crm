@@ -1,7 +1,7 @@
 // Ficha de la consulta, destinos, cotizador, respuestas a la cotización y ajustes.
 const crypto = require('crypto');
 const { q, one } = require('./db');
-const { FASES, BAJAS, MOTIVOS, ESTADOS_DESTINO, MEDIOS, accionesPara } = require('./flow');
+const { FASES, BAJAS, MOTIVOS, ESTADOS_DESTINO, CAMINO_DESTINO, MEDIOS, accionesPara } = require('./flow');
 const { esc, fecha, fechaDia, usd, dinero, CANALES, LOGOS, canalDeCaso } = require('./views');
 const ig = require('./instagram');
 const canales = require('./canales');
@@ -69,7 +69,15 @@ module.exports = function (app, { wrap, page, log, hace }) {
   app.locals.guardarArchivo = guardarArchivo;
 
   // ---------- la ficha ----------
-  app.get('/caso/:id', wrap(async (req, res) => {
+  // la etapa del lead acompaña a sus destinos: lo más urgente manda (recotizar > cotizando > esperando > para cotizar)
+  const sincronizarLead = async (casoId, quien) => {
+    const c = await one('select * from casos where id=$1', [casoId]);
+    if (!c || c.fase !== 'lead' || !['para_cotizar', 'cotizando', 'esperando', 'recotizar'].includes(c.etapa)) return;
+    const es = (await q(`select estado from destinos where caso_id=$1 and estado not in ('descartado','no_eligio')`, [casoId])).map(d => d.estado);
+    const e = es.includes('recotizar') ? 'recotizar' : es.includes('cotizando') ? 'cotizando' : es.includes('cotizado') ? 'esperando' : es.includes('semaforo') ? 'para_cotizar' : null;
+    if (e && e !== c.etapa) { await q('update casos set etapa=$1, actualizado=now() where id=$2', [e, casoId]); await log(casoId, quien || 'CRM', `La consulta pasa a ${FASES.lead.etapas[e]} (por sus destinos).`); }
+  };
+  const verCaso = async (req, res) => {
     const c = await one('select c.*, p.nombre, p.whatsapp, p.mail, p.origen, p.instagram_user, p.instagram_id from casos c join personas p on p.id=c.persona_id where c.id=$1', [req.params.id]);
     if (!c) return res.status(404).send('No existe');
     const [acts, avisos, chats, pagos, comps, pasajeros, reservas, cots, msgs, ds, otras] = await Promise.all([
@@ -188,7 +196,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
             <span class=row style="gap:12px"><span style="font-size:18px;font-weight:800;color:var(--azul)">Versión ${k.version}</span><span class=chip style="background:${ESTV[1]};color:${ESTV[2]}">${ESTV[0]}</span><span><b>${dinero(k.precio_pp ?? (totales(k.items || []).precio || null), k.moneda)}</b> <span class=mut>por persona${k.valida_hasta ? ' · válida hasta ' + fecha(k.valida_hasta) : ''}${k.mandada ? ' · mandada el ' + fecha(k.mandada) + (k.mandada_por ? (k.mandada_por === 'a mano' ? ' a mano' : ' por ' + esc(k.mandada_por)) : '') : ''}</span></span></span>
             <span class=row style="gap:6px"><a class=btn href="/cotizacion/${k.id}/propuesta">👁 Ver</a>${k.estado === 'borrador' ? `<a class="btn p" href="/destino/${d.id}/cotizar">✎ Editar</a>` : ''}</span></div>`; }).join('')}</div>` : ''}
         ${d.semaforo === 'rojo' && !cerrado && c.fase === 'lead' ? `<form method=post action=/destino/${d.id}/respuesta-estandar style="margin-top:8px"><button class="p">Armar la respuesta estándar</button> <span class=mut>Explica que cuidamos la calidad y propone más presupuesto, menos días u otro destino.</span></form>` : ''}
-        <div class="row" style="margin-top:10px">${boton}${!cerrado && c.fase === 'lead' ? `<form method=post action=/destino/${d.id}/descartar><button>Descartar</button></form>` : ''}
+        <div class="row" style="margin-top:10px">${boton}${!cerrado && c.fase === 'lead' ? `<form method=post action=/destino/${d.id}/descartar><button>No le interesa</button></form>` : ''}
         <details style="flex-basis:100%"><summary class=mut style="cursor:pointer">Editar datos de este destino</summary><form method=post action=/destino/${d.id} class="f" style="margin-top:8px">
         <div><label>Destino</label><input name=nombre value="${esc(d.nombre)}"></div><div><label>Fechas</label><input name=fechas value="${esc(d.fechas)}"></div><div><label>Días</label><input name=dias value="${d.dias ?? ''}"></div>
         <div><label>Presupuesto USD por persona</label><input name=presupuesto_usd value="${d.presupuesto_usd ?? ''}"></div><div style="grid-column:1/-1"><label>Qué busca</label><input name=detalle value="${esc(d.detalle)}"></div><div><button class="p">Guardar y recalcular semáforo</button></div></form></details></div></div>`;
@@ -250,6 +258,11 @@ module.exports = function (app, { wrap, page, log, hace }) {
       <script>function tipoFecha(r){const c=r.closest('.o-card'),flex=r.value==='flexible';c.querySelectorAll('.fijas').forEach(e=>e.classList.toggle('hidden',flex));c.querySelectorAll('.flex').forEach(e=>e.classList.toggle('hidden',!flex))}
       let nOp=0;function otraCiudad(b){const card=b.closest('.opcion'),k=card.dataset.key;b.previousElementSibling.insertAdjacentHTML('beforeend',document.getElementById('tpl-ciudad').innerHTML.replaceAll('KEY',k))}
       function otraOpcion(){const k='n'+(++nOp),box=document.getElementById('opciones'),n=box.querySelectorAll('.opcion').length+1;box.insertAdjacentHTML('beforeend',document.getElementById('tpl-opcion').innerHTML.replaceAll('KEY',k).replace('OPCIÓN 99','OPCIÓN '+n).replace('opción 99','opción '+n));document.getElementById('btn-otra').firstChild.textContent='+ Agregar opción '+(n+1)+' ';box.lastElementChild.querySelector('input').focus()}</script>`;
+    // destinos como objetos (lista relacionada): cada uno abre su página con estado, datos y cotizaciones
+    const destinosLista = `<div class=card><div class=row style="justify-content:space-between"><h2 style="margin:0">✈️ Destinos (${ds.filter(d => !['descartado', 'no_eligio'].includes(d.estado)).length})</h2>${c.tipo_destinos && ds.length > 1 ? `<span class=mut style="font-size:12px">${esc({ combinado: 'Un viaje que combina destinos', opciones: 'Está eligiendo', distintos: 'Viajes distintos', uno: '' }[c.tipo_destinos] || '')}</span>` : ''}</div>
+      <style>.dlist a{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 12px;border:1px solid #E1E5EA;border-radius:10px;margin-top:8px;color:inherit;text-decoration:none;background:#FAFBFC}.dlist a:hover{border-color:#2B5C7A;background:#fff}.dlist a.cerr{opacity:.55}</style>
+      <div class=dlist>${[...ds].sort((a, b) => ['descartado', 'no_eligio'].includes(a.estado) - ['descartado', 'no_eligio'].includes(b.estado)).map(d => { const ks = cots.filter(k => k.destino_id === d.id && k.estado !== 'reemplazada'), u = ks[ks.length - 1], cer = ['descartado', 'no_eligio'].includes(d.estado);
+        return `<a href="/destino/${d.id}" class="${cer ? 'cerr' : ''}"><span><b>${esc(d.nombre)}</b><div class=mut style="font-size:12px">${[SEM[d.semaforo] && !cer ? SEM[d.semaforo][0] + ' ' + SEM[d.semaforo][1] : '', u ? `v${u.version}${u.precio_pp ? ' · ' + dinero(u.precio_pp, u.moneda) + ' pp' : ''}` : 'sin cotizar', d.visa_necesita ? '🛂 visa' : ''].filter(Boolean).join(' · ')}</div></span><span class="chip ${d.estado === 'eligio' ? 've' : cer ? '' : 'op'}" style="font-size:11px;white-space:nowrap">${esc(ESTADOS_DESTINO[d.estado] || d.estado)}</span></a>`; }).join('') || '<p class=mut style="margin-top:8px">Todavía no hay destinos: cargalos en Detalles.</p>'}</div></div>`;
     const destinosHtml = `<div class="row" style="justify-content:space-between;margin:18px 0 8px"><h2>Destinos de esta consulta</h2>${c.tipo_destinos && ds.length > 1 ? `<span class=mut>${esc({ combinado: 'Un viaje que combina destinos', opciones: 'Está eligiendo entre destinos', distintos: 'Son viajes distintos', uno: '' }[c.tipo_destinos] || '')}</span>` : ''}</div>
       <div class="grid">${ds.map(tarjeta).join('') || '<div class="card mut">Todavía no hay destinos. La IA los crea al leer el chat, o agregalo abajo.</div>'}</div>
 `;
@@ -353,6 +366,18 @@ module.exports = function (app, { wrap, page, log, hace }) {
       + `<form method=post action=/caso/${c.id}/documento class=rel-form><input type=hidden name=volver value=rel><select name=tipo>${DOC_TIPOS.concat(['Voucher', 'Comprobante', 'Contrato']).map(t => `<option>${t}</option>`).join('')}</select><select name=persona><option value="">De la consulta</option>${pasajeros.map(x => `<option value=${x.id}>${esc(x.nombre)}</option>`).join('')}</select>${campoArchivo('')}<button onclick="if(!this.form.archivo_b64.value){alert('Elegí el archivo');return false}">Subir</button></form>`;
     const relHtml = `<style>.rel{border:1px solid #E1E5EA;border-radius:10px;margin-bottom:10px;background:#FAFBFC}.rel>summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center;padding:10px 12px;font-size:14px}.rel>summary::-webkit-details-marker{display:none}.rel-body{padding:0 12px 12px;display:grid;gap:6px}.rel-it{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:7px 10px;background:#fff;border:1px solid #E8ECEF;border-radius:8px;color:inherit;text-decoration:none;font-size:14px}.rel-it:hover{border-color:#2B5C7A}.rel-grp{display:grid;gap:6px;padding:8px 0;border-top:1px solid #EEF1F3}.rel-grp:first-child{border-top:0}.rel-form{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.rel-form input,.rel-form select{flex:1 1 140px;min-width:0;padding:6px 8px;font-size:13px}.rel-form button{padding:6px 12px;font-size:13px}</style>
       <div class=rel-body style="padding:0">${relCots}</div>`;
+    if (req.verDestino) {
+      const d = ds.find(x => x.id === req.verDestino); if (!d) return res.status(404).send('No existe');
+      const cerrado = ['no_eligio', 'descartado'].includes(d.estado), iE = CAMINO_DESTINO.indexOf(d.estado);
+      const mandadas = cots.filter(k => k.destino_id === d.id && k.estado === 'mandada');
+      const camino = `<div class="bar">${CAMINO_DESTINO.map((e, i) => `<div class="${cerrado ? '' : i < iE ? 'ok' : i === iE ? 'now' : ''}">${['semaforo', 'cotizando', 'cotizado', 'recotizar'].includes(e) && e !== d.estado && !cerrado && c.fase === 'lead' ? `<form method=post action=/destino/${d.id}/estado style="margin:0"><input type=hidden name=estado value=${e}><button class=et title="Pasar a ${esc(ESTADOS_DESTINO[e])}">${esc(ESTADOS_DESTINO[e])}</button></form>` : esc(ESTADOS_DESTINO[e].replace(' ✓', '')) + (i < iE && !cerrado ? ' ✓' : '')}</div>`).join('')}<div class="perd${cerrado ? ' now' : ''}">${cerrado ? '✕ No le interesa' : c.fase === 'lead' ? `<form method=post action=/destino/${d.id}/descartar style="margin:0" onsubmit="return confirm('¿Este destino no le interesa?')"><button class=et>✕ No le interesa</button></form>` : '✕ No le interesa'}</div></div>`;
+      const contesto = mandadas.length && c.fase === 'lead' && !cerrado ? `<div class="card" style="border:2px solid var(--coral)"><h2>¿Qué contestó sobre ${esc(d.nombre)}?</h2><div class=row style="gap:8px;margin-top:8px;flex-wrap:wrap">${mandadas.map(k => `<form method=post action=/caso/${c.id}/respuesta class=row style="gap:6px"><input type=hidden name=cotizacion value=${k.id}><button name=tipo value=si class="g">✓ Dijo que sí a la v${k.version} → Convertir</button><button name=tipo value=ajustes>✎ Pide ajustes</button><button name=tipo value=recotizar>↻ Cambió el precio: recotizar</button></form>`).join('')}</div></div>` : '';
+      return page(req, res, d.nombre + ' · ' + c.nombre, `<div class=mut style="margin-bottom:4px"><a href="/caso/${c.id}">← ${esc(c.nombre)}</a> · ${FASES[c.fase].nombre}: ${esc(FASES[c.fase].etapas[c.etapa] || '')}</div>
+        <div class=row style="justify-content:space-between"><h1 style="margin:0">✈️ ${esc(d.nombre)}</h1><span class="chip ${d.estado === 'eligio' ? 've' : cerrado ? '' : 'op'}" style="font-size:14px">${esc(ESTADOS_DESTINO[d.estado] || d.estado)}</span></div>
+        ${bar.replace(/<div class="bar">[\s\S]*$/, '')}${camino}${contesto}
+        <style>.dest-uno>.card{max-width:none}</style><div class=dest-uno>${tarjeta(d)}</div>
+        <div class=card><h2>Visa</h2><p>${d.visa_necesita == null ? 'Sin chequear todavía.' : d.visa_necesita ? 'Necesita visa' + (d.visa_tiene === 'tiene' ? ' · ya la tiene ✓' : d.visa_tiene === 'tramitamos' ? ' · se la tramitamos (va en la cotización)' : d.visa_tiene === 'no_tiene' ? ' · no la tiene: ofrecerle tramitarla' : ' · no sabemos si la tiene') : 'No necesita visa.'}${d.visa_nota ? `<br><span class=mut>🤖 ${esc(d.visa_nota)}</span>` : ''}</p><p class=mut style="font-size:13px">Se cambia en la ficha del lead, en esta opción.</p></div>`, '/leads');
+    }
     page(req, res, c.nombre, `<div class="row" style="justify-content:space-between"><div><div class=mut>${FASES[c.fase].nombre}${c.viene_de ? ` · viene de <a href="/caso/${c.viene_de}">otra consulta</a>` : ''}</div>${await tituloCaso(c)}</div><div class="row">${igBtn}${wa}${c.fase === 'lead' ? require('./conversaciones').BOTON_FILTRAR(c.id) : ''}${baja}<a class="btn" href="/persona/${c.persona_id}">Ver persona</a></div></div>${bar}${subtabs(c, ds, cots, 'ficha')}${proximo}${tarjetaPasajeros}${c.fase === 'venta' && !['pedir_docs', 'docs'].includes(c.etapa) ? await require('./viaje').tarjeta(c, chat) : ''}
     ${otras.length ? `<div class="aviso">Esta persona tiene ${otras.length} consulta${otras.length > 1 ? 's' : ''} más abierta${otras.length > 1 ? 's' : ''}: ${otras.map(o => `<a href="/caso/${o.id}">${esc(o.destino || 'consulta')} (${esc(FASES[o.fase].etapas[o.etapa] || o.etapa)})</a>`).join(', ')}</div>` : ''}
     ${c.etapa === 'cotizando' && c.cotizando_por ? `<div class="aviso">⏱ Cotizando: ${esc(c.cotizando_por)} · ${hace(c.cotizando_desde)}</div>` : ''}
@@ -378,7 +403,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
     <script>(()=>{const f=document.querySelector('#datos form[action$="/datos"]'),m=document.getElementById('autoguardado');if(!f)return;let t;
       // se guarda solo al cambiar un campo (menos cuando hay una opción nueva sin guardar: esa se guarda con su botón)
       f.addEventListener('change',e=>{if(e.target.matches('select[name=etapa],select[name=responsable]'))return;clearTimeout(t);t=setTimeout(async()=>{if(f.querySelector('[name^="o_n"]')){m.textContent='Hay una opción nueva: guardala con su botón';return}
-        m.textContent='Guardando…';try{const r=await fetch(f.action,{method:'POST',body:new URLSearchParams(new FormData(f))});m.textContent=r.ok?'✓ Guardado':'No se pudo guardar'}catch{m.textContent='No se pudo guardar'}},700)})})()</script></div></div><div class=col-chat>${destinosHtml.replace('margin:18px 0 8px', 'margin:0 0 8px')}<div class=card style="margin-top:14px"><div class=panel-tabs>${hilo ? '<button type=button class=on data-t=chat onclick="verTab(this)">💬 Chat</button>' : ''}<button type=button${hilo ? '' : ' class=on'} data-t=acts onclick="verTab(this)">🕘 Actividad</button><button type=button data-t=rec onclick="verTab(this)">🔔 Recordatorios${avisos.length ? ` <span class=num-rec>${avisos.length}</span>` : ''}</button></div>
+        m.textContent='Guardando…';try{const r=await fetch(f.action,{method:'POST',body:new URLSearchParams(new FormData(f))});m.textContent=r.ok?'✓ Guardado':'No se pudo guardar'}catch{m.textContent='No se pudo guardar'}},700)})})()</script></div></div><div class=col-chat>${destinosLista}<div class=card style="margin-top:14px"><div class=panel-tabs>${hilo ? '<button type=button class=on data-t=chat onclick="verTab(this)">💬 Chat</button>' : ''}<button type=button${hilo ? '' : ' class=on'} data-t=acts onclick="verTab(this)">🕘 Actividad</button><button type=button data-t=rec onclick="verTab(this)">🔔 Recordatorios${avisos.length ? ` <span class=num-rec>${avisos.length}</span>` : ''}</button></div>
       ${hilo ? `<div class=t-chat>${hilo.replace('<div class="card" id=chat>', '<div id=chat>').replace(/<h2>Chat(.*?)<\/h2>/, '<span class=mut style="font-size:13px">$1</span>')}</div>` : ''}<div class="t-rel hidden">${relHtml}</div><div class="t-rec hidden"><form method=post action=/caso/${c.id}/aviso class=f style="grid-template-columns:1fr 2fr auto;align-items:end;gap:8px"><label style="margin:0">Cuándo<input type=date name=para required value="${new Date(Date.now() + 864e5 * 2).toISOString().slice(0, 10)}"></label><label style="margin:0">Qué<input name=texto required placeholder="Chequear si contestó"></label><button class="p">+ Agregar</button></form>
       <div class=acts style="margin-top:12px">${avisos.map(a => `<div class=row style="justify-content:space-between;gap:8px;flex-wrap:nowrap"><span>${esc(a.texto)}<div class=mut style="font-size:12px">${fecha(a.para)}</div></span><span class=row style="gap:4px;flex-wrap:nowrap"><form method=post action=/aviso/${a.id}/posponer><button style="padding:4px 10px;font-size:12px">Mañana</button></form><form method=post action=/aviso/${a.id}/hecho><button class="g" style="padding:4px 10px;font-size:12px">Listo</button></form></span></div>`).join('') || '<p class=mut>No hay recordatorios pendientes.</p>'}</div></div>
       <div class=t-acts${hilo ? ' hidden' : ''}><div class=acts>${acts.map(a => `<div>${esc(a.texto)}<div class=mut style="font-size:12px">${esc(a.quien || '')} · ${fecha(a.creada)}</div></div>`).join('') || '<p class=mut>Sin actividad todavía.</p>'}</div></div></div></div></div>
@@ -390,6 +415,24 @@ module.exports = function (app, { wrap, page, log, hace }) {
     <div class="card"><h2>Reservas</h2>${reservas.map(r => `<div class=row style="justify-content:space-between"><span>${esc(r.servicio)}</span><form method=post action=/reserva/${r.id}/toggle><button>${r.estado === 'confirmada' ? 'Confirmada ✓' : 'Pendiente'}</button></form></div>`).join('') || '<p class=mut>Sin reservas.</p>'}
     <form method=post action=/caso/${c.id}/reserva class="row" style="margin-top:8px"><input name=servicio placeholder="Aéreo, hotel…" style="flex:1"><button>Agregar</button></form></div></div>` : ''}
     `, '/' + { lead: 'leads', oportunidad: 'oportunidades', venta: 'ventas', baja: 'leads' }[c.fase]);
+  };
+  app.get('/caso/:id', wrap(verCaso));
+  // el destino como objeto propio: su página, con su camino de estados, sus datos y sus cotizaciones
+  app.get('/destino/:did', wrap(async (req, res, next) => {
+    if (!/^\d+$/.test(req.params.did)) return next();
+    const d = await one('select caso_id from destinos where id=$1', [req.params.did]); if (!d) return res.status(404).send('No existe');
+    req.params.id = String(d.caso_id); req.verDestino = Number(req.params.did);
+    return verCaso(req, res);
+  }));
+  app.post('/destino/:id/estado', wrap(async (req, res) => {
+    const d = await one('select * from destinos where id=$1', [req.params.id]); if (!d) return res.status(404).send('No existe');
+    const e = req.body.estado;
+    if (['semaforo', 'cotizando', 'cotizado', 'recotizar'].includes(e) && e !== d.estado) {
+      await q('update destinos set estado=$1 where id=$2', [e, d.id]);
+      await log(d.caso_id, req.session.quien, `${d.nombre}: pasa a ${ESTADOS_DESTINO[e]}.`);
+      await sincronizarLead(d.caso_id, req.session.quien);
+    }
+    res.redirect('/destino/' + d.id);
   }));
 
   app.get('/api/visa', wrap(async (req, res) => {
@@ -549,8 +592,9 @@ module.exports = function (app, { wrap, page, log, hace }) {
   }));
   app.post('/destino/:id/descartar', wrap(async (req, res) => {
     const d = await one(`update destinos set estado='descartado' where id=$1 returning *`, [req.params.id]);
-    await log(d.caso_id, req.session.quien, 'Destino descartado: ' + d.nombre + '.');
-    res.redirect('/caso/' + d.caso_id);
+    await log(d.caso_id, req.session.quien, d.nombre + ': no le interesa.');
+    await sincronizarLead(d.caso_id, req.session.quien);
+    res.redirect(req.get('referer') || '/caso/' + d.caso_id);
   }));
   app.post('/caso/:id/nueva-consulta', wrap(async (req, res) => {
     const c = await one('select * from casos where id=$1', [req.params.id]);
@@ -774,7 +818,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
       const ver = (await one('select coalesce(max(version),0)+1 v from cotizaciones where destino_id=$1', [k.destino_id])).v;
       await q(`insert into cotizaciones(caso_id,destino_id,viaje,viaja,cuantos,version,estado,items,sena_pct,no_incluye,valida_hasta,base_id,inicio,quien,mandada,moneda)
         values($1,$2,$3,$4,$5,$6,'borrador',$7,$8,$9,$10,$11,now(),$12,null,$13)`, [c.id, k.destino_id, k.viaje, k.viaja, k.cuantos, ver, JSON.stringify(k.items || []), k.sena_pct, k.no_incluye, re ? null : k.valida_hasta, k.id, req.session.quien, k.moneda || 'USD']);
-      await q(`update destinos set estado='cotizando' where id=$1`, [k.destino_id]);
+      await q(`update destinos set estado=$2 where id=$1`, [k.destino_id, re ? 'recotizar' : 'cotizando']);
       await q(`update casos set etapa=$1, cotizando_por=$2, cotizando_desde=now(), actualizado=now() where id=$3`, [re ? 'recotizar' : 'cotizando', req.session.quien, c.id]);
       await log(c.id, req.session.quien, re ? `Dijo que sí a ${d?.nombre}, pero cambió el precio: se arma la v${ver} con la tarifa nueva. Pasa a Recotizar.` : `Pidió ajustes en ${d?.nombre}: se arma la v${ver}. Vuelve a Cotizando.`);
       return res.redirect(`/destino/${k.destino_id}/cotizar`);

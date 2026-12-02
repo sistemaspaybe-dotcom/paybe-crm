@@ -24,7 +24,9 @@ const PIDE_COMPROBANTE = ['Transferencia', 'Depósito'];
 const BAJAS = { lead: 'Perdido (no va)', oportunidad: 'Perdido (no va)', venta: null };
 const MOTIVOS = ['Precio', 'Fechas', 'No contestó más', 'Lo compró en otro lado', 'Cambió de idea', 'Presupuesto bajo para el destino', 'Otro'];
 // estados de cada destino adentro de la consulta
-const ESTADOS_DESTINO = { pendiente: 'Faltan datos', semaforo: 'Para decidir', cotizando: 'Cotizando', cotizado: 'Cotizado', eligio: 'Eligió ✓', no_eligio: 'No eligió', descartado: 'Descartado' };
+const ESTADOS_DESTINO = { pendiente: 'Faltan datos', semaforo: 'Para cotizar', cotizando: 'Cotizando', cotizado: 'Esperando respuesta', recotizar: 'Recotizar', eligio: 'Convertido ✓', no_eligio: 'No le interesa', descartado: 'No le interesa' };
+// el camino de cada destino (como un caso adentro de la cuenta); "No le interesa" va aparte
+const CAMINO_DESTINO = ['pendiente', 'semaforo', 'cotizando', 'cotizado', 'recotizar', 'eligio'];
 const key = c => `${c.fase}.${c.etapa}`;
 const accionesPara = c => Object.entries(ACCIONES).filter(([, a]) => [].concat(a.desde).includes(key(c))).map(([k, a]) => ({ k, ...a }));
-module.exports = { FASES, ACCIONES, BAJAS, MOTIVOS, ESTADOS_DESTINO, MEDIOS, PIDE_COMPROBANTE, accionesPara };
+module.exports = { CAMINO_DESTINO, FASES, ACCIONES, BAJAS, MOTIVOS, ESTADOS_DESTINO, MEDIOS, PIDE_COMPROBANTE, accionesPara };
