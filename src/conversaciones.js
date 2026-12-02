@@ -114,10 +114,11 @@ const chipChat = c => { const e = estadoChat(c); return e ? `<span class="chip $
 // Inicio: chats que esperan respuesta del equipo (sin los filtrados)
 async function sinContestar() {
   return q(`select cv.canal, p.nombre, lm.texto ult_texto, lm.creado ult_en,
-      (select id from casos k where k.persona_id=cv.persona_id and k.fase<>'baja' order by k.creado desc limit 1) caso_id
+      (select id from casos k where k.persona_id=cv.persona_id and k.fase<>'baja' order by k.creado desc limit 1) caso_id,
+      (select fase from casos k where k.persona_id=cv.persona_id and k.fase<>'baja' order by k.creado desc limit 1) fase
     from conversaciones cv join personas p on p.id=cv.persona_id
     join lateral (select entrante, texto, creado from mensajes m where m.persona_id=cv.persona_id and m.canal=cv.canal order by creado desc limit 1) lm on true
-    where cv.cerrada is null and lm.entrante order by lm.creado limit 20`);
+    where cv.cerrada is null and lm.entrante order by lm.creado limit 200`);
 }
 
 // botón Filtrar de la ficha: un desplegable con el porqué
