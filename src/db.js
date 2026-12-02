@@ -233,6 +233,11 @@ async function migrar() {
   await q("insert into ajustes(clave,valor) values('migracion_etapas_v4', now()::text)");
 }
 async function limpiezas() {
+  // prueba de Sofi (2/12): simular que a Tronador se le venció la tarifa sin pagar la seña
+  if (!await one("select 1 from ajustes where clave='simular_vencida_tronador_0212'")) try {
+    await q(`update cotizaciones set valida_hasta=current_date - 1 where caso_id=72 and estado='aceptada'`);
+    await q("insert into ajustes(clave,valor) values('simular_vencida_tronador_0212','1')");
+  } catch (e) { console.error('simulación Tronador:', e.message); }
   // Tronador: que el próximo "sí" reciba el repaso completo (el corto salió antes del cambio)
   if (!await one("select 1 from ajustes where clave='repaso_tronador_0212'")) try {
     await q(`update casos set prop_paso=null, prop_cot=null where id=72 and fase='lead' and prop_paso='confirma_si'`);

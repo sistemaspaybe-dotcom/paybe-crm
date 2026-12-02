@@ -5,6 +5,7 @@
 // Si el cliente contestó por WhatsApp y no quedó en el CRM, cuenta como que no contestó (deja de pasar cuando WhatsApp esté conectado).
 const { q, one } = require('./db');
 const reglas = require('./reglas');
+const { salirSolo } = require('./respuestas');
 
 const ESPERA_SENA_DIAS = 3;
 const anotar = (casoId, texto) => q('insert into actividad(caso_id,quien,texto) values($1,$2,$3)', [casoId, 'CRM', texto]);
@@ -21,9 +22,9 @@ async function revisarSena() {
       and not exists (select 1 from actividad a where a.caso_id=c.id and a.texto like '3.2%')`);
   for (const r of rs) {
     const texto = reglas.completar(M.sena, { nombre: reglas.primerNombre(r.nombre), destino: r.dnombre || r.destino || 'el viaje' });
-    await q(`update casos set borrador=$1, borrador_tipo='sena', borrador_en=now(), sena_seguimiento_en=now() where id=$2`, [texto, r.id]);
-    await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [r.id, 'Venció la tarifa y no llegó la seña: mandarle el mensaje y se cierra']);
-    await anotar(r.id, '3.2 · Venció la tarifa sin seña: quedó armado el mensaje. Al mandarlo, la consulta se cierra.');
+    await q(`update casos set sena_seguimiento_en=now() where id=$1`, [r.id]);
+    await anotar(r.id, '3.2 · Venció la tarifa sin seña: se le manda el último mensaje y la consulta se cierra.');
+    await salirSolo(r.id, texto, 'sena', 'el cierre por seña vencida', 'Venció la tarifa y no llegó la seña: mandarle el mensaje y se cierra');
   }
 }
 
@@ -39,9 +40,8 @@ async function revisarVenceManana() {
       and not exists (select 1 from actividad a where a.caso_id=c.id and a.texto like '3.1 · Mañana vence%')`);
   for (const r of rs) {
     const texto = reglas.completar(M.vence_manana, { nombre: reglas.primerNombre(r.nombre), destino: r.dnombre || r.destino || 'el viaje' });
-    await q(`update casos set borrador=$1, borrador_tipo='vence', borrador_en=now() where id=$2`, [texto, r.id]);
-    await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [r.id, 'Mañana vence la tarifa y no llegó la seña: mandarle el recordatorio']);
-    await anotar(r.id, '3.1 · Mañana vence la tarifa sin seña: quedó armado el recordatorio.');
+    await anotar(r.id, '3.1 · Mañana vence la tarifa sin seña: se le recuerda.');
+    await salirSolo(r.id, texto, 'vence', 'el recordatorio de que mañana vence la tarifa', 'Mañana vence la tarifa y no llegó la seña: mandarle el recordatorio');
   }
 }
 
@@ -55,13 +55,11 @@ async function revisarSaldos() {
   for (const r of rs) {
     const v = { nombre: reglas.primerNombre(r.nombre), destino: r.destino || 'el viaje', saldo_hasta: reglas.saldoHasta(r.sale) };
     if (r.faltan <= 37 && !r.hecho30) {
-      await q(`update casos set borrador=$1, borrador_tipo='saldo', borrador_en=now() where id=$2`, [reglas.completar(M.saldo_30, v), r.id]);
-      await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [r.id, 'Falta 1 semana para que venza el saldo: recordárselo']);
-      await anotar(r.id, 'Saldo 1 semana antes de que venza: se armó el aviso y el mensaje.');
+      await anotar(r.id, 'Saldo 1 semana antes de que venza: se le recuerda.');
+      await salirSolo(r.id, reglas.completar(M.saldo_30, v), 'saldo', 'el recordatorio del saldo', 'Falta 1 semana para que venza el saldo: recordárselo');
     } else if (r.faltan > 37 && !r.hecho60) {
-      await q(`update casos set borrador=$1, borrador_tipo='saldo', borrador_en=now() where id=$2`, [reglas.completar(M.saldo_60, v), r.id]);
-      await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [r.id, 'Falta 1 mes para que venza el saldo: recordárselo']);
-      await anotar(r.id, 'Saldo 2 meses antes: se armó el aviso y el mensaje.');
+      await anotar(r.id, 'Saldo 2 meses antes: se le recuerda.');
+      await salirSolo(r.id, reglas.completar(M.saldo_60, v), 'saldo', 'el recordatorio del saldo', 'Falta 1 mes para que venza el saldo: recordárselo');
     }
   }
 }

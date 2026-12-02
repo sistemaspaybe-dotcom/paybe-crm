@@ -79,4 +79,24 @@ async function perder(casoId, motivo, quien) {
   await log(c.id, quien, `Perdido (${FASES[c.fase]?.nombre || c.fase}): ${motivo}.`);
 }
 
-module.exports = { convertir, reabrir, perder };
+// los mensajes que salen por tiempo (recordatorios, cierres): salen solos si el chat lo deja
+// (WhatsApp e Instagram dejan escribir hasta 24 h después del último mensaje del cliente). Si no, quedan armados para Sol.
+const CIERRES = { cierre: 'No contestó las preguntas', cierre_propuesta: 'No contestó la propuesta', sena: 'No pagó la seña (venció la tarifa)' };
+async function salirSolo(casoId, texto, tipo, que, aviso) {
+  const canales = require('./canales');
+  const activo = (await one(`select valor from ajustes where clave='auto_preguntas'`))?.valor !== 'no';
+  const k = activo ? await canales.canalDe(casoId, { auto: true }).catch(() => null) : null;
+  if (k?.puede) {
+    try {
+      await canales.enviar(casoId, texto, { auto: true });
+      await log(casoId, 'CRM', `Salió solo por ${k.nombre}: ${que}.`);
+      if (CIERRES[tipo]) await perder(casoId, CIERRES[tipo], 'CRM');
+      return true;
+    } catch (e) { await log(casoId, 'CRM', `No se pudo mandar solo ${que}: ${e.message}`); }
+  }
+  await q(`update casos set borrador=$1, borrador_tipo=$2, borrador_en=now() where id=$3`, [texto, tipo, casoId]);
+  if (aviso) await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [casoId, aviso + (k && !k.ventana ? ' (pasaron más de 24 h desde su último mensaje: mandalo desde el celular)' : '')]);
+  return false;
+}
+
+module.exports = { convertir, reabrir, perder, salirSolo };
