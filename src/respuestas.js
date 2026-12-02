@@ -99,4 +99,27 @@ async function salirSolo(casoId, texto, tipo, que, aviso) {
   return false;
 }
 
-module.exports = { convertir, reabrir, perder, salirSolo };
+// 3.3 · llegó la seña (Sol la cargó o mandó el comprobante por el chat): pasa a Seña pagada y se le avisa
+async function senaRecibida(casoId, quien) {
+  const reglas = require('./reglas');
+  const c = await one('select c.*, p.nombre from casos c join personas p on p.id=c.persona_id where c.id=$1', [casoId]);
+  const k = await one(`select d.nombre from cotizaciones k left join destinos d on d.id=k.destino_id where k.caso_id=$1 and k.estado='aceptada' order by k.id desc limit 1`, [casoId]);
+  const texto = reglas.completar((await reglas.mensajes()).sena_recibida, { nombre: reglas.primerNombre(c.nombre), destino: k?.nombre || c.destino || 'el viaje', saldo_hasta: reglas.saldoHasta(c.sale) });
+  await salirSolo(casoId, texto, 'sena_recibida', 'el "recibimos tu seña"', null);
+}
+// el cliente mandó el comprobante por el chat estando en Falta la seña: se carga solo como seña y sigue el flujo
+async function comprobanteSena(casoId, { monto = null, moneda = null } = {}) {
+  const c = await one('select * from casos where id=$1', [casoId]);
+  if (!c || c.fase !== 'oportunidad' || !['le_intereso', 'falta_sena'].includes(c.etapa)) return false;
+  if (await one(`select 1 from pagos where caso_id=$1 and que='Seña'`, [casoId])) return false;
+  const k = await one(`select moneda from cotizaciones where caso_id=$1 and estado='aceptada' order by id desc limit 1`, [casoId]);
+  await q(`insert into pagos(caso_id,que,monto,medio,moneda,comprobante) values($1,'Seña',$2,'Transferencia',$3,true)`, [casoId, monto, ['USD', 'ARS'].includes(moneda) ? moneda : (k?.moneda || 'USD')]);
+  await q(`update casos set etapa='sena_pagada', borrador=null, borrador_tipo=null, actualizado=now() where id=$1`, [casoId]);
+  await q(`update avisos set hecho=true where caso_id=$1 and not hecho and (texto ilike '%seña%' or texto ilike '%tarifa%' or texto ilike '%comprobante%')`, [casoId]);
+  await log(casoId, 'IA', `Llegó la seña: mandó el comprobante por el chat${monto ? ` (${moneda || ''} ${monto})` : ''} y se cargó solo. Pasa a Seña pagada.`);
+  await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [casoId, 'Llegó la seña (comprobante por el chat): chequear que se acreditó y empezar a reservar']);
+  await senaRecibida(casoId, 'IA');
+  return true;
+}
+
+module.exports = { convertir, reabrir, perder, salirSolo, senaRecibida, comprobanteSena };
