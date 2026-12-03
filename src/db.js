@@ -134,6 +134,7 @@ alter table casos add column if not exists prop_paso text; -- respuesta a la pro
 alter table casos add column if not exists prop_cot int; -- la cotización de la que se está hablando
 alter table casos add column if not exists prop_ajustes text; -- los ajustes que pidió, en una lista
 alter table casos add column if not exists prop_vueltas int;
+alter table destinos add column if not exists dias_max int; -- flexibles: de dias a dias_max (ej. 8 a 10 días); desde/hasta = entre qué fechas puede viajar
 alter table cotizaciones add column if not exists sale date; -- fechas del viaje cotizado (si eran flexibles, las elige Paybe al cotizar)
 alter table cotizaciones add column if not exists vuelve date;
 alter table documentos add column if not exists legible boolean; -- la IA dice si se lee bien

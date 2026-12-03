@@ -32,7 +32,7 @@ async function convertir(casoId, cotId, quien) {
   // el total es el del viaje (por persona × los que viajan) y las fechas salen de la cotización (o del destino si eran fijas)
   const n = (Number(c.adultos) || 0) + (Number(c.menores) || 0) || String(c.cuantos || '').match(/\d+/g)?.reduce((a, x) => a + Number(x), 0) || 1;
   await q(`update casos set fase='oportunidad', etapa='le_intereso', destino=$1, total=$2, sale=coalesce($4, sale), vuelve=coalesce($5, vuelve), borrador=null, borrador_tipo=null, prop_paso=null, prop_cot=null, prop_ajustes=null, actualizado=now() where id=$3`,
-    [d?.nombre, k.precio_pp ? Math.round(k.precio_pp * n) : null, c.id, k.sale || d?.desde || null, k.vuelve || d?.hasta || null]);
+    [d?.nombre, k.precio_pp ? Math.round(k.precio_pp * n) : null, c.id, k.sale || (d?.fechas_tipo !== 'flexible' && d?.desde) || null, k.vuelve || (d?.fechas_tipo !== 'flexible' && d?.hasta) || null]);
   await log(c.id, quien, `Dijo que sí a ${d?.nombre} (v${k.version}). Lead Convertido: pasa a Oportunidad.`);
   await require('./viaje').vuelosDeCotizacion(c.id).catch(e => console.error('Vuelos:', e.message));
   await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [c.id, 'Dijo que sí: mandarle los datos para la seña']);
