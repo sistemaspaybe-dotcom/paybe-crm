@@ -269,7 +269,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
       function otraOpcion(){const k='n'+(++nOp),box=document.getElementById('opciones'),n=box.querySelectorAll('.opcion').length+1;box.insertAdjacentHTML('beforeend',document.getElementById('tpl-opcion').innerHTML.replaceAll('KEY',k).replace('OPCIÓN 99','OPCIÓN '+n).replace('opción 99','opción '+n));document.getElementById('btn-otra').firstChild.textContent='+ Agregar opción '+(n+1)+' ';box.lastElementChild.querySelector('input').focus()}</script>`;
     // destinos como objetos (lista relacionada): cada uno abre su página con estado, datos y cotizaciones
     // 👥 Personas que viajan (Oportunidad y Cliente): una fila por pasajero con el estado de su documento; clic → su ficha
-    const nViajan = (Number(c.adultos) || 0) + (Number(c.menores) || 0) || esperados;
+    const nViajan = (Number(c.adultos) || 0) + (Number(c.menores) || 0) || String(c.cuantos || '').match(/\d+/g)?.reduce((a, x) => a + Number(x), 0) || 1;
     const titularEn = pasajeros.some(x => x.id === c.persona_id);
     const filasPer = [...(titularEn ? [] : [{ id: c.persona_id, nombre: c.nombre, docs: [], titular: true }]), ...pasajeros.map(x => ({ ...x, titular: x.id === c.persona_id }))];
     const estadoDoc = x => { const ds2 = (x.docs || []).filter(d => ['Pasaporte', 'DNI'].includes(d.tipo)); if (!ds2.length) return ['Falta documento', 'op']; if (ds2.every(d => d.legible === false)) return ['No se lee', 'op']; return [ds2[0].tipo + ' ✓', 've']; };
@@ -293,7 +293,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
       const grupo = re => its.filter(i => (i.uso || 'incluido') === 'incluido' && re.test(i.item || '')).map(i => esc([i.detalle || i.item, i.proveedor].filter(Boolean).join(' · ')) + (i.link ? ` <a href="${esc(i.link)}" target=_blank rel=noopener>↗</a>` : '')).join('<br>');
       const otros = its.filter(i => (i.uso || 'incluido') === 'incluido' && !/a[ée]reo|vuelo|pasaje|hotel|aloja|traslado|asistencia|seguro/i.test(i.item || '')).map(i => esc([i.item, i.detalle].filter(Boolean).join(': '))).join('<br>');
       const opc = its.filter(i => i.uso === 'opcional').map(i => esc([i.item, i.detalle].filter(Boolean).join(': '))).join('<br>');
-      const n = (Number(c.adultos) || 0) + (Number(c.menores) || 0) || esperados || 1;
+      const n = (Number(c.adultos) || 0) + (Number(c.menores) || 0) || String(c.cuantos || '').match(/\d+/g)?.reduce((a, x) => a + Number(x), 0) || 1;
       return `<div class=f style="margin:8px 0 4px"><div class=sec>✅ Lo que confirmó · <a href="/cotizacion/${kOk.id}/propuesta" style="font-size:12px;text-transform:none;letter-spacing:0">ver la propuesta v${kOk.version}</a></div>
         ${campo('Viaje', esc(nombreDest(kOk.destino_id) || kOk.viaje))}${campo('Fechas', [fd(kOk.sale || c.sale), fd(kOk.vuelve || c.vuelve)].filter(Boolean).join(' → ') || '<span class=mut>Sin fechas: cargalas en la cotización</span>')}
         ${campo('Viajan', esc(n + (n > 1 ? ' pasajeros' : ' pasajero')))}${campo('Precio', `${dinero(kOk.precio_pp, kOk.moneda)} por persona · <b>${dinero(Math.round((kOk.precio_pp || 0) * n), kOk.moneda)}</b> en total`)}
