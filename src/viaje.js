@@ -24,7 +24,7 @@ const AEROLINEAS = [
   [/thai/i, 'Thai Airways', 24, 'thaiairways.com → Check-in'], [/cathay/i, 'Cathay Pacific', 48, 'cathaypacific.com → Check-in'], [/aerom[eé]xico/i, 'Aeroméxico', 24, 'aeromexico.com → Check-in'], [/\bita\b/i, 'ITA Airways', 24, 'ita-airways.com → Check-in']];
 const aerolineaDe = t => { const a = AEROLINEAS.find(([re]) => re.test(String(t || ''))); return a ? { nombre: a[1], horas: a[2], web: a[3] } : null; };
 const anotar = (casoId, texto, quien = 'CRM') => q('insert into actividad(caso_id,quien,texto) values($1,$2,$3)', [casoId, quien, texto]);
-const base = () => require('./db').baseURL() || 'http://localhost:' + (process.env.PORT || 3000);
+const base = () => require('./db').linkURL() || 'http://localhost:' + (process.env.PORT || 3000);
 const hoyAR = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
 const cuando = d => d ? new Date(d).toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
 const abre = v => v.sale ? new Date(new Date(v.sale).getTime() - (v.horas || 48) * 3600e3) : null;

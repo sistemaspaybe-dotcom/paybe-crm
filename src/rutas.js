@@ -746,7 +746,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
     if (!c) return res.redirect('/c/' + k.token); // cotización suelta (registrada a mano, sin consulta)
     const d = await one('select * from destinos where id=$1', [k.destino_id]);
     const [ds, cots] = await Promise.all([q('select * from destinos where caso_id=$1 order by id', [c.id]), q('select * from cotizaciones where caso_id=$1 order by destino_id, version, id', [c.id])]);
-    const link = `${req.protocol}://${req.get('host')}/c/${k.token}`;
+    const link = `${require('./db').linkURL() || req.protocol + '://' + req.get('host')}/c/${k.token}`;
     const chat = await canales.canalDe(c.id), texto = textoPropuesta(c, d, link, k, await reglas.mensajes()), borrador = k.estado === 'borrador';
     const wa = String(c.whatsapp || chat?.canal === 'whatsapp' && chat.destino || '').replace(/\D/g, '');
     const ig = c.instagram_user || '';
@@ -794,7 +794,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
     const c = await one('select c.*, p.nombre from casos c join personas p on p.id=c.persona_id where c.id=$1', [kk.caso_id]);
     const d = await one('select * from destinos where id=$1', [kk.destino_id]);
     if (req.body.como === 'chat') {
-      try { await canales.enviar(c.id, textoPropuesta(c, d, `${req.protocol}://${req.get('host')}/c/${kk.token}`, kk, await reglas.mensajes()), { marca: 'crm' }); }
+      try { await canales.enviar(c.id, textoPropuesta(c, d, `${require('./db').linkURL() || req.protocol + '://' + req.get('host')}/c/${kk.token}`, kk, await reglas.mensajes()), { marca: 'crm' }); }
       catch (e) { await log(c.id, 'CRM', 'No se pudo mandar la propuesta: ' + e.message); return res.redirect(`/cotizacion/${kk.id}/propuesta`); }
     }
     const por = req.body.como === 'chat' ? (await canales.canalDe(c.id))?.nombre || 'chat' : 'a mano';
@@ -824,7 +824,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
     // mandar
     const c = await one('select c.*, p.nombre, p.instagram_id from casos c join personas p on p.id=c.persona_id where c.id=$1', [k.caso_id]);
     const d = await one('select * from destinos where id=$1', [k.destino_id]);
-    const link = `${req.protocol}://${req.get('host')}/c/${kk.token}`;
+    const link = `${require('./db').linkURL() || req.protocol + '://' + req.get('host')}/c/${kk.token}`;
     if (accion === 'mandar_chat') {
       const texto = textoPropuesta(c, d, link, kk, await reglas.mensajes());
       try { await canales.enviar(c.id, texto, { marca: 'crm' }); }
