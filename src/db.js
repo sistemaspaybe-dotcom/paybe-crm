@@ -325,4 +325,6 @@ const baseURL = () => process.env.PUBLIC_URL ? process.env.PUBLIC_URL.replace(/\
   : /\.railway\.app$/.test(process.env.RAILWAY_PUBLIC_DOMAIN || '') ? 'https://' + process.env.RAILWAY_PUBLIC_DOMAIN
   : process.env.RAILWAY_ENVIRONMENT_NAME === 'production' ? 'https://paybe-crm-production.up.railway.app'
   : process.env.RAILWAY_PUBLIC_DOMAIN ? 'https://' + process.env.RAILWAY_PUBLIC_DOMAIN : null;
-module.exports = { baseURL, pool, q, one, contexto, init: () => pool.query(SCHEMA).then(() => pool.query(REGISTRO)).then(migrar).then(limpiezas) };
+// los links que recibe el cliente (propuesta, tarjetas de embarque, encuesta) van con el dominio de Paybe (ya tiene certificado)
+const linkURL = () => process.env.LINK_URL || (process.env.RAILWAY_ENVIRONMENT_NAME === 'production' ? 'https://crm.paybe.com.ar' : baseURL());
+module.exports = { linkURL, baseURL, pool, q, one, contexto, init: () => pool.query(SCHEMA).then(() => pool.query(REGISTRO)).then(migrar).then(limpiezas) };
