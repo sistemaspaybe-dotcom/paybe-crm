@@ -1,7 +1,7 @@
 // Ficha de la consulta, destinos, cotizador, respuestas a la cotización y ajustes.
 const crypto = require('crypto');
 const { q, one } = require('./db');
-const { FASES, BAJAS, MOTIVOS, ESTADOS_DESTINO, CAMINO_DESTINO, MEDIOS, accionesPara } = require('./flow');
+const { FASES, BAJAS, MOTIVOS, ESTADOS_DESTINO, CAMINO_DESTINO, MEDIOS, PIDE_COMPROBANTE, accionesPara } = require('./flow');
 const { esc, fecha, fechaDia, usd, dinero, CANALES, LOGOS, canalDeCaso } = require('./views');
 const ig = require('./instagram');
 const canales = require('./canales');
@@ -280,18 +280,44 @@ module.exports = function (app, { wrap, page, log, hace }) {
     const kOk = c.fase === 'lead' || verLead ? null : cots.find(x => x.estado === 'aceptada');
     const campo = (l, v, ancho) => `<div${ancho ? ' style="grid-column:1/-1"' : ''}><label>${l}</label><div style="padding:9px 10px;border:1px solid #F0E6E1;border-radius:10px;background:#FAFBFC;min-height:20px">${v || '<span class=mut>—</span>'}</div></div>`;
     const fd = v => v ? fechaDia(v) : '';
+    // pagos: varias señas y pagos, en pesos o dólares (con el tipo de cambio), editables, y lo que falta pagar
+    const pagosHtml = (() => {
+      const kV = cots.find(x => x.estado === 'aceptada'), mon = kV?.moneda || 'USD';
+      const nV = kV?.pax || (Number(c.adultos) || 0) + (Number(c.menores) || 0) || String(c.cuantos || '').match(/\d+/g)?.reduce((a, x) => a + Number(x), 0) || 1;
+      const total = kV?.precio_pp ? Math.round(kV.precio_pp * nV) : null;
+      const enMon = p => (p.moneda || 'USD') === mon ? Number(p.monto) || 0 : p.tipo_cambio ? (mon === 'USD' ? (Number(p.monto) || 0) / Number(p.tipo_cambio) : (Number(p.monto) || 0) * Number(p.tipo_cambio)) : null;
+      const pagado = pagos.reduce((a, p) => a + (enMon(p) || 0), 0), sinTC = pagos.filter(p => enMon(p) == null);
+      const hoy = new Date().toISOString().slice(0, 10);
+      const campos = (p = {}) => `<select name=que style="width:auto">${['Seña', 'Pago', 'Saldo'].map(v => `<option${(p.que || 'Seña') === v ? ' selected' : ''}>${v}</option>`).join('')}</select>
+        <input name=monto value="${p.monto != null ? Math.round(p.monto * 100) / 100 : ''}" placeholder="Monto" inputmode=decimal style="width:110px" required>
+        <select name=moneda style="width:auto" onchange="this.form.tipo_cambio.style.display=this.value==='${mon}'?'none':''"><option value=USD${(p.moneda || mon) === 'USD' ? ' selected' : ''}>USD</option><option value=ARS${(p.moneda || mon) === 'ARS' ? ' selected' : ''}>Pesos</option></select>
+        <input name=tipo_cambio value="${p.tipo_cambio ?? ''}" placeholder="Tipo de cambio ($ por USD)" inputmode=decimal style="width:200px${(p.moneda || mon) === mon ? ';display:none' : ''}">
+        <select name=medio style="width:auto">${MEDIOS.map(v => `<option${p.medio === v ? ' selected' : ''}>${v}</option>`).join('')}</select>
+        <input type=date name=fecha value="${p.fecha ? new Date(p.fecha).toISOString().slice(0, 10) : hoy}" style="width:auto">`;
+      return `<h2>Pagos</h2><table>${pagos.map(p => { const eq = (p.moneda || 'USD') !== mon && enMon(p) != null ? `<div class=mut style="font-size:12px">= ${dinero(enMon(p), mon)} (a ${Number(p.tipo_cambio).toLocaleString('es-AR')})</div>` : (p.moneda || 'USD') !== mon ? '<div style="font-size:12px;color:#B3261E">Falta el tipo de cambio</div>' : '';
+        return `<tr><td>${fecha(p.fecha)}</td><td>${esc(p.que)}</td><td>${esc(p.medio)}${comps.filter(x => x.pago_id === p.id).map(x => ` <a class="chip ve" href="/comprobante/${x.id}" target=_blank rel=noopener title="${esc(x.nombre)}">📎 Comprobante</a>`).join('')}${p.comprobante === false ? ` <form method=post action=/pago/${p.id}/comprobante class=row style="display:inline-flex;gap:6px;margin-top:4px"><span class="chip op">Falta comprobante</span>${campoArchivo('')}<button>Subir / llegó</button></form>` : ''}</td><td style="text-align:right">${dinero(p.monto, p.moneda)}${eq}</td>
+          <td style="white-space:nowrap"><details><summary style="cursor:pointer;font-size:13px">Editar</summary><form method=post action=/pago/${p.id}/editar class=row style="gap:6px;margin-top:6px;flex-wrap:wrap">${campos(p)}<button>Guardar</button></form><form method=post action=/pago/${p.id}/borrar onsubmit="return confirm('¿Borrar este pago?')" style="margin-top:6px"><button style="color:#B3261E">🗑 Borrar</button></form></details></td></tr>`; }).join('') || '<tr><td class=mut>Sin pagos.</td></tr>'}</table>
+        ${total ? `<div class=row style="justify-content:space-between;margin-top:10px;padding:10px 12px;border-radius:10px;background:${total - pagado > 0.5 ? '#FFF6E5' : '#E8F5EE'}"><span>Total ${dinero(total, mon)} · pagó ${dinero(pagado, mon)}</span><b>${total - pagado > 0.5 ? 'Falta pagar ' + dinero(total - pagado, mon) : 'Pagó todo ✓'}</b></div>${sinTC.length ? '<p class=mut style="font-size:12px">Hay pagos en otra moneda sin tipo de cambio: no se cuentan.</p>' : ''}` : ''}
+        <details style="margin-top:10px"><summary style="cursor:pointer;font-weight:600">+ Cargar un pago</summary><form method=post action=/caso/${c.id}/pago class=row style="gap:6px;margin-top:8px;flex-wrap:wrap">${campos({ que: pagos.some(p => p.que === 'Seña') ? 'Pago' : 'Seña' })}${campoArchivo()}<button class=pri>Cargar</button></form></details>`;
+    })();
     const loConfirmado = !kOk ? '' : (() => {
       const its = (kOk.items || []).filter(i => (i.item || i.detalle) && !['alternativa', 'interna'].includes(i.uso || 'incluido'));
-      const grupo = re => its.filter(i => (i.uso || 'incluido') === 'incluido' && re.test(i.item || '')).map(i => esc([i.detalle || i.item, i.proveedor].filter(Boolean).join(' · ')) + (i.link ? ` <a href="${esc(i.link)}" target=_blank rel=noopener>↗</a>` : '')).join('<br>');
-      const otros = its.filter(i => (i.uso || 'incluido') === 'incluido' && !/a[ée]reo|vuelo|pasaje|hotel|aloja|traslado|asistencia|seguro/i.test(i.item || '')).map(i => esc([i.item, i.detalle].filter(Boolean).join(': '))).join('<br>');
-      const opc = its.filter(i => i.uso === 'opcional').map(i => esc([i.item, i.detalle].filter(Boolean).join(': '))).join('<br>');
-      const n = (Number(c.adultos) || 0) + (Number(c.menores) || 0) || String(c.cuantos || '').match(/\d+/g)?.reduce((a, x) => a + Number(x), 0) || 1;
+      const n = kOk.pax || (Number(c.adultos) || 0) + (Number(c.menores) || 0) || String(c.cuantos || '').match(/\d+/g)?.reduce((a, x) => a + Number(x), 0) || 1;
+      const inc = its.filter(i => (i.uso || 'incluido') === 'incluido');
+      const linea = (i, neto) => { const pp = ppItem(i, n), ex = extrasItem(i);
+        return `<div style="padding:2px 0"><b>${esc(i.detalle || i.item)}</b>${i.proveedor ? ` <span class=mut>· ${esc(i.proveedor)}</span>` : ''}${i.link ? ` <a href="${esc(i.link)}" target=_blank rel=noopener>↗</a>` : ''}${ex ? `<div style="font-size:13px">${esc(ex)}</div>` : ''}${!Number(i.costo) ? '' : `<div class=mut style="font-size:13px">${neto ? `Costo neto ${dinero(pp.c * n, kOk.moneda)} (${dinero(pp.c, kOk.moneda)} pp) · ` : ''}Precio ${dinero(pp.p, kOk.moneda)} por persona</div>`}</div>`; };
+      const grupo = (re, neto) => inc.filter(i => re.test(i.item || '')).map(i => linea(i, neto)).join('');
+      const RE = { aereo: /a[ée]reo|vuelo|pasaje/i, hotel: /hotel|aloja|posada|resort|caba[ñn]a|departamento|condominio/i, traslado: /traslado/i, asis: /asistencia|seguro/i };
+      const otros = inc.filter(i => !Object.values(RE).some(r => r.test(i.item || ''))).map(i => linea(i, true)).join('');
+      const opc = its.filter(i => i.uso === 'opcional').map(i => linea(i)).join('');
+      const si = (l, v) => v ? campo(l, v, true) : ''; // lo que no está incluido no se muestra
       return `<div class=f style="margin:8px 0 4px"><div class=sec>✅ Lo que confirmó · <a href="/cotizacion/${kOk.id}/propuesta" style="font-size:12px;text-transform:none;letter-spacing:0">ver la propuesta v${kOk.version}</a></div>
-        ${campo('Viaje', esc(nombreDest(kOk.destino_id) || kOk.viaje))}${campo('Fechas', [fd(kOk.sale || c.sale), fd(kOk.vuelve || c.vuelve)].filter(Boolean).join(' → ') || '<span class=mut>Sin fechas: cargalas en la cotización</span>')}
-        ${campo('Viajan', esc(n + (n > 1 ? ' pasajeros' : ' pasajero')))}${campo('Precio', `${dinero(kOk.precio_pp, kOk.moneda)} por persona · <b>${dinero(Math.round((kOk.precio_pp || 0) * n), kOk.moneda)}</b> en total`)}
-        ${campo('✈️ Aéreos', grupo(/a[ée]reo|vuelo|pasaje/i), true)}${campo('🏨 Hoteles', grupo(/hotel|aloja/i), true)}
-        ${campo('🚐 Traslados', grupo(/traslado/i))}${campo('🛡️ Asistencia', grupo(/asistencia|seguro/i))}
-        ${otros ? campo('Además incluye', otros, true) : ''}${opc ? campo('Opcionales (aparte)', opc, true) : ''}${kOk.no_incluye ? campo('No incluye', esc(kOk.no_incluye), true) : ''}</div>`;
+        ${campo('Viaje', esc(nombreDest(kOk.destino_id) || kOk.viaje), true)}
+        ${campo('Fechas', [fd(kOk.sale || c.sale), fd(kOk.vuelve || c.vuelve)].filter(Boolean).join(' → ') || '<span class=mut>Sin fechas: cargalas en la cotización</span>', true)}
+        ${campo('Viajan', esc(n + (n > 1 ? ' pasajeros' : ' pasajero')), true)}
+        ${campo('Precio', `${dinero(kOk.precio_pp, kOk.moneda)} por persona · <b>${dinero(Math.round((kOk.precio_pp || 0) * n), kOk.moneda)}</b> en total${kOk.costo_pp ? ` <span class=mut>· costo neto ${dinero(Math.round(kOk.costo_pp * n), kOk.moneda)}</span>` : ''}`, true)}
+        ${si('✈️ Aéreo', grupo(RE.aereo, true))}${si('🏨 Hoteles', grupo(RE.hotel))}${si('🚐 Traslados', grupo(RE.traslado))}${si('🛡️ Asistencia', grupo(RE.asis))}
+        ${si('Además incluye', otros)}${si('Opcionales (aparte)', opc)}${kOk.no_incluye ? campo('No incluye', esc(kOk.no_incluye), true) : ''}</div>`;
     })();
     const destinosLista = `<div class=card><div class=row style="justify-content:space-between"><h2 style="margin:0">✈️ Destinos (${ds.filter(d => !['descartado', 'no_eligio'].includes(d.estado)).length})</h2>${c.tipo_destinos && ds.length > 1 ? `<span class=mut style="font-size:12px">${esc({ combinado: 'Un viaje que combina destinos', opciones: 'Está eligiendo', distintos: 'Viajes distintos', uno: '' }[c.tipo_destinos] || '')}</span>` : ''}</div>
       <style>.dlist a{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 12px;border:1px solid #E1E5EA;border-radius:10px;margin-top:8px;color:inherit;text-decoration:none;background:#FAFBFC}.dlist a:hover{border-color:#2B5C7A;background:#fff}.dlist a.cerr{opacity:.55}</style>
@@ -426,7 +452,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
     <div class=f style="margin:8px 0 4px"><div class=sec>Estado</div>
       <div><label>Etapa</label>${c.fase === 'baja' ? `<input value="✕ Perdido${c.motivo_baja ? ' · ' + esc(c.motivo_baja) : ''}" disabled>` : `<form method=post action=/caso/${c.id}/etapa style="margin:0"><select name=etapa onchange="if(this.value==='perdido'){this.value='${c.etapa}';verPaso('perdido');document.querySelector('.bar').scrollIntoView({behavior:'smooth',block:'center'})}else this.form.submit()">${Object.entries(FASES[c.fase]?.etapas || {}).map(([k, n]) => `<option value=${k}${k === c.etapa ? ' selected' : ''}>${esc(n)}</option>`).join('')}${BAJAS[c.fase] ? '<option value=perdido>✕ Perdido…</option>' : ''}</select></form>`}</div>
       <div><label>Lo lleva</label><form method=post action=/caso/${c.id}/responsable style="margin:0"><select name=responsable onchange="this.form.submit()">${['', ...EQUIPO].map(n => `<option value="${n}"${(c.responsable || '') === n ? ' selected' : ''}>${n || 'Nadie todavía'}</option>`).join('')}</select></form></div></div>
-    ${faltaHtml}${loConfirmado}<form method=post action=/caso/${c.id}/datos class="f" style="margin-top:8px">
+    ${faltaHtml}${loConfirmado}${kOk ? '' : `<form method=post action=/caso/${c.id}/datos class="f" style="margin-top:8px">
     <div class=sec>El viaje</div>
     <div${marca('tipo')} style="grid-column:1/-1"><label>Tipo de consulta${ast('tipo')} <span class=mut>(se pueden elegir varios)</span></label><div class=row style="gap:6px 14px;flex-wrap:wrap;padding:6px 0">${[...new Set([...reglas.ORDEN_TIPOS, ...reglas.serviciosDe(c)])].map(o => `<label style="display:flex;gap:6px;align-items:center;margin:0;font-weight:500;color:var(--marino)"><input type=checkbox name=servicio value="${esc(o)}" style="width:auto"${reglas.serviciosDe(c).includes(o) ? ' checked' : ''}> ${esc(o)}</label>`).join('')}</div></div>
     ${c.fase === 'lead' ? opcionesHtml : ''}
@@ -434,7 +460,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
     <div${marca('cuantos')} style="grid-column:1/-1"><label>Cuántos viajan${ast('cuantos')}</label><div class=row style="gap:12px"><label class=persona>Adultos<select name=adultos class="${faltan.includes('cuantos') ? 'req' : ''}">${['', ...Array.from({ length: 12 }, (_, i) => i + 1)].map(n => `<option value="${n}"${String(c.adultos ?? '') === String(n) ? ' selected' : ''}>${n === '' ? '—' : n}</option>`).join('')}</select></label><label class=persona>Menores de 18<select name=menores>${Array.from({ length: 9 }, (_, i) => i).map(n => `<option${Number(c.menores || 0) === n ? ' selected' : ''}>${n}</option>`).join('')}</select></label>${c.cuantos && !c.adultos ? `<span class=mut>El cliente dijo: ${esc(c.cuantos)}</span>` : ''}</div></div>
     <div${marca('presupuesto')}><label>Presupuesto por persona${ast('presupuesto')}</label><input name=presupuesto value="${esc(c.presupuesto)}" placeholder="Ej. USD 3.000"></div><div><label>Cuándo confirma <span class=mut>(opcional)</span></label><input name=confirma value="${esc(c.confirma)}"></div><div><label>Ocasión especial <span class=mut>(opcional)</span></label><input name=ocasion value="${esc(c.ocasion)}" placeholder="Cumpleaños, luna de miel…"></div><div${marca('categoria')} style="grid-column:1/-1"><label>Categoría${ast('categoria')}</label><div class=row style="gap:12px;flex-wrap:wrap">${selCat('cat_aereo', 'Aéreo', CAT_AEREO, catParte(c.categoria, CAT_AEREO))}${selCat('cat_aloja', 'Alojamiento', CAT_ALOJA, catParte(c.categoria, CAT_ALOJA))}${c.categoria && !catParte(c.categoria, CAT_AEREO) && !catParte(c.categoria, CAT_ALOJA) ? `<span class=mut>El cliente dijo: ${esc(c.categoria)}</span><input type=hidden name=categoria value="${esc(c.categoria)}">` : ''}</div></div>${c.atendio ? `<div><label>Atendió en la oficina</label><input value="${esc(c.atendio)}" disabled></div>` : ''}${c.fase === 'lead' ? `<input type=hidden name=total value="${c.total ?? ''}"><input type=hidden name=sale value="${c.sale ? new Date(c.sale).toISOString().slice(0, 10) : ''}"><input type=hidden name=vuelve value="${c.vuelve ? new Date(c.vuelve).toISOString().slice(0, 10) : ''}">` : `<div><label>Total del viaje (USD, todos los pasajeros)</label><input name=total value="${c.total ?? ''}"></div>
     <div><label>Sale</label><input type=date name=sale value="${c.sale ? new Date(c.sale).toISOString().slice(0, 10) : ''}"></div><div><label>Vuelve</label><input type=date name=vuelve value="${c.vuelve ? new Date(c.vuelve).toISOString().slice(0, 10) : ''}"></div>`}
-    <div style="grid-column:1/-1" class=row><button class="p">Guardar</button><span id=autoguardado class=mut style="font-size:13px"></span></div></form>
+    <div style="grid-column:1/-1" class=row><button class="p">Guardar</button><span id=autoguardado class=mut style="font-size:13px"></span></div></form>`}
     <script>(()=>{const f=document.querySelector('#datos form[action$="/datos"]'),m=document.getElementById('autoguardado');if(!f)return;let t;
       // se guarda solo al cambiar un campo (menos cuando hay una opción nueva sin guardar: esa se guarda con su botón)
       f.addEventListener('change',e=>{if(e.target.matches('select[name=etapa],select[name=responsable]'))return;clearTimeout(t);t=setTimeout(async()=>{if(f.querySelector('[name^="o_n"]')){m.textContent='Hay una opción nueva: guardala con su botón';return}
@@ -446,9 +472,9 @@ module.exports = function (app, { wrap, page, log, hace }) {
     <script>document.querySelectorAll('#chat>div:nth-child(2)').forEach(e=>e.scrollTop=e.scrollHeight)</script>
 
     ${chats.length ? `<div class="card"><h2>Chats pegados antes</h2>${chats.map(h => `<div class="card" style="background:#FFF8F6"><b>${fecha(h.creado)}</b><pre>${esc(h.resumen || '(sin resumen: falta la clave de IA)')}</pre></div>`).join('')}</div>` : ''}
-    ${c.fase !== 'lead' ? `<div class="grid"><div class="card"><h2>Pagos</h2><table>${pagos.map(p => `<tr><td>${fecha(p.fecha)}</td><td>${esc(p.que)}</td><td>${esc(p.medio)}${comps.filter(x => x.pago_id === p.id).map(x => ` <a class="chip ve" href="/comprobante/${x.id}" target=_blank rel=noopener title="${esc(x.nombre)}">📎 Comprobante</a>`).join('')}${p.comprobante === false ? ` <form method=post action=/pago/${p.id}/comprobante class=row style="display:inline-flex;gap:6px;margin-top:4px"><span class="chip op">Falta comprobante</span>${campoArchivo('')}<button>Subir / llegó</button></form>` : ''}</td><td>${dinero(p.monto, p.moneda)}</td></tr>`).join('') || '<tr><td class=mut>Sin pagos.</td></tr>'}</table></div>
-    <div class="card"><h2>Reservas</h2>${reservas.map(r => `<div class=row style="justify-content:space-between"><span>${esc(r.servicio)}</span><form method=post action=/reserva/${r.id}/toggle><button>${r.estado === 'confirmada' ? 'Confirmada ✓' : 'Pendiente'}</button></form></div>`).join('') || '<p class=mut>Sin reservas.</p>'}
-    <form method=post action=/caso/${c.id}/reserva class="row" style="margin-top:8px"><input name=servicio placeholder="Aéreo, hotel…" style="flex:1"><button>Agregar</button></form></div></div>` : ''}
+    ${c.fase !== 'lead' ? `<div class="grid"><div class="card" id=pagos>${pagosHtml}</div>
+    ${c.etapa === 'reservando' || reservas.length ? `<div class="card"><h2>Reservas</h2>${reservas.map(r => `<div class=row style="justify-content:space-between"><span>${esc(r.servicio)}</span><form method=post action=/reserva/${r.id}/toggle><button>${r.estado === 'confirmada' ? 'Confirmada ✓' : 'Pendiente'}</button></form></div>`).join('') || '<p class=mut>Sin reservas.</p>'}
+    <form method=post action=/caso/${c.id}/reserva class="row" style="margin-top:8px"><input name=servicio placeholder="Aéreo, hotel…" style="flex:1"><button>Agregar</button></form></div>` : ''}</div>` : ''}
     `, '/' + { lead: 'leads', oportunidad: 'oportunidades', venta: 'ventas', baja: 'leads' }[c.fase]);
   };
   app.get('/caso/:id', wrap(verCaso));
@@ -946,6 +972,27 @@ module.exports = function (app, { wrap, page, log, hace }) {
   app.get('/comprobante/:id', wrap(async (req, res) => {
     const a = await one('select * from comprobantes where id=$1', [req.params.id]); if (!a) return res.status(404).send('No existe');
     res.set('Content-Type', a.tipo).set('Content-Disposition', `inline; filename="${encodeURIComponent(a.nombre)}"`).send(a.datos);
+  }));
+  const leerPago = b => ({ que: ['Seña', 'Pago', 'Saldo'].includes(b.que) ? b.que : 'Pago', monto: Number(String(b.monto || '').replace(/\./g, '').replace(',', '.')) || null, moneda: b.moneda === 'ARS' ? 'ARS' : 'USD',
+    tc: Number(String(b.tipo_cambio || '').replace(/\./g, '').replace(',', '.')) || null, medio: MEDIOS.includes(b.medio) ? b.medio : MEDIOS[0], fecha: /^\d{4}-\d{2}-\d{2}$/.test(b.fecha || '') ? b.fecha : new Date().toISOString().slice(0, 10) });
+  app.post('/caso/:id/pago', wrap(async (req, res) => {
+    const c = await one('select id from casos where id=$1', [req.params.id]); if (!c) return res.redirect('/');
+    const p = leerPago(req.body);
+    const pago = await one('insert into pagos(caso_id,que,monto,medio,moneda,tipo_cambio,fecha,comprobante) values($1,$2,$3,$4,$5,$6,$7,$8) returning id', [c.id, p.que, p.monto, p.medio, p.moneda, p.moneda === 'USD' && !p.tc ? null : p.tc, p.fecha, !!req.body.archivo_b64 || !PIDE_COMPROBANTE.includes(p.medio)]);
+    await guardarArchivo(c.id, pago.id, req.body);
+    await log(c.id, req.session.quien, `Se cargó un pago: ${p.que.toLowerCase()} de ${dinero(p.monto, p.moneda)}.`);
+    res.redirect('/caso/' + c.id + '#pagos');
+  }));
+  app.post('/pago/:id/editar', wrap(async (req, res) => {
+    const p = leerPago(req.body), v = await one('update pagos set que=$1, monto=$2, medio=$3, moneda=$4, tipo_cambio=$5, fecha=$6 where id=$7 returning caso_id', [p.que, p.monto, p.medio, p.moneda, p.tc, p.fecha, req.params.id]);
+    if (!v) return res.redirect('/');
+    await log(v.caso_id, req.session.quien, `Se editó un pago: ${p.que.toLowerCase()} de ${dinero(p.monto, p.moneda)}.`);
+    res.redirect('/caso/' + v.caso_id + '#pagos');
+  }));
+  app.post('/pago/:id/borrar', wrap(async (req, res) => {
+    const v = await one('delete from pagos where id=$1 returning caso_id, que, monto, moneda', [req.params.id]); if (!v) return res.redirect('/');
+    await log(v.caso_id, req.session.quien, `Se borró un pago: ${v.que.toLowerCase()} de ${dinero(v.monto, v.moneda)}.`);
+    res.redirect('/caso/' + v.caso_id + '#pagos');
   }));
   app.post('/pago/:id/comprobante', wrap(async (req, res) => {
     const p = await one('update pagos set comprobante=true where id=$1 returning *', [req.params.id]); if (!p) return res.redirect('/');

@@ -134,7 +134,9 @@ alter table casos add column if not exists prop_paso text; -- respuesta a la pro
 alter table casos add column if not exists prop_cot int; -- la cotización de la que se está hablando
 alter table casos add column if not exists prop_ajustes text; -- los ajustes que pidió, en una lista
 alter table casos add column if not exists prop_vueltas int;
-alter table cotizaciones add column if not exists pax int; -- para cuántas personas se cotizó (los ítems por grupo se dividen por esto)
+alter table cotizaciones add column if not exists pax int;
+alter table pagos add column if not exists tipo_cambio numeric; -- pesos por dólar, cuando se paga en otra moneda que la del viaje
+alter table pagos add column if not exists nota text; -- para cuántas personas se cotizó (los ítems por grupo se dividen por esto)
 alter table casos add column if not exists sin_bot boolean; -- venta cargada a mano: el bot no le manda nada solo
 alter table destinos add column if not exists dias_max int; -- flexibles: de dias a dias_max (ej. 8 a 10 días); desde/hasta = entre qué fechas puede viajar
 alter table cotizaciones add column if not exists sale date; -- fechas del viaje cotizado (si eran flexibles, las elige Paybe al cotizar)
