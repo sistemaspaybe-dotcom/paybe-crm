@@ -29,7 +29,7 @@ function recibido({ mid, mime, nombre, bajar }) {
 
 // '2.433' o '2.433,50' (como se escribe acá) o 2433.5 → número
 const montoDe = v => { if (typeof v === 'number') return v || null; let t = String(v ?? '').replace(/[^\d.,]/g, ''); if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(t)) t = t.replace(/\./g, '').replace(',', '.'); else t = t.replace(',', '.'); return Number(t) || null; };
-async function leer(docId) {
+async function leer(docId, { persona: forzada = null } = {}) { // forzada: se subió desde la ficha de una persona
   const ia = require('./ia');
   if (!ia.hayIA()) return;
   const d = await one('select * from documentos where id=$1', [docId]); if (!d) return;
@@ -39,14 +39,21 @@ async function leer(docId) {
   const r = await ia.preguntarIA([archivo, { type: 'text', text: `Es un archivo que un cliente de una agencia de viajes mandó por chat. Decí qué es y, si es un documento de identidad o de viaje, copiá los datos tal como figuran. No inventes nada: lo que no se lee, null. Devolvé SOLO un JSON:
 {"tipo": uno de ${JSON.stringify(TIPOS)},
  "nombre": nombres de la persona como figuran, "apellido": apellidos como figuran,
- "numero": número de documento o pasaporte, "nacimiento": "AAAA-MM-DD", "vencimiento": "AAAA-MM-DD",
+ "numero": número del documento (si es pasaporte, el número de pasaporte; si es visa, el número de visa), "dni": el número de DNI si figura (el pasaporte argentino lo trae como "documento" o "personal number"), "nacimiento": "AAAA-MM-DD", "emision": "AAAA-MM-DD" (fecha de emisión), "vencimiento": "AAAA-MM-DD",
  "nacionalidad": texto, "pais_visa": si es una visa, de qué país,
  "monto": si es un comprobante de pago, el importe transferido como número (sin símbolos), "moneda": si es un comprobante, "USD" o "ARS",
  "legible": true si se lee bien; false si está borroso, cortado o no se ven los datos}` }], 800);
   const tipo = TIPOS.includes(r?.tipo) ? r.tipo : 'Otro';
   const nombre = [r?.nombre, r?.apellido].filter(x => x && String(x).trim()).join(' ').trim();
   let persona = null;
-  if (nombre && !['Comprobante', 'Otro'].includes(tipo)) {
+  if (forzada && !['Comprobante', 'Otro'].includes(tipo)) persona = await one('select * from personas where id=$1', [forzada]);
+  if (persona) {
+    const t40 = v => v ? String(v).replace(/\s+/g, '').slice(0, 40) : null;
+    if (tipo === 'Pasaporte') await q('update personas set pasaporte=coalesce($1,pasaporte), pasaporte_vence=coalesce($2,pasaporte_vence), dni=coalesce(dni,$3), nacimiento=coalesce(nacimiento,$4) where id=$5', [t40(r.numero), fechaOk(r.vencimiento), t40(r.dni), fechaOk(r.nacimiento), persona.id]);
+    if (tipo === 'DNI') await q('update personas set dni=coalesce($1,dni), dni_vence=coalesce($2,dni_vence), nacimiento=coalesce(nacimiento,$3) where id=$4', [t40(r.numero || r.dni), fechaOk(r.vencimiento), fechaOk(r.nacimiento), persona.id]);
+    if (tipo === 'Visa') await q('update personas set visa_numero=coalesce($1,visa_numero), visa_emision=coalesce($2,visa_emision), visa_vence=coalesce($3,visa_vence) where id=$4', [t40(r.numero), fechaOk(r.emision), fechaOk(r.vencimiento), persona.id]);
+    if (d.caso_id) await q('insert into caso_pasajeros(caso_id,persona_id) values($1,$2) on conflict do nothing', [d.caso_id, persona.id]);
+  } else if (nombre && d.caso_id && !['Comprobante', 'Otro'].includes(tipo)) {
     // ¿ya es pasajero de este viaje? por número o por nombre; si no, se crea y se suma al viaje
     const ps = await q('select p.* from caso_pasajeros cp join personas p on p.id=cp.persona_id where cp.caso_id=$1', [d.caso_id]);
     const titular = await one('select p.* from casos c join personas p on p.id=c.persona_id where c.id=$1', [d.caso_id]);
@@ -54,16 +61,22 @@ async function leer(docId) {
     persona = ps.find(p => r.numero && norm(p.documento) === norm(r.numero)) || ps.find(parecido) || (parecido(titular) ? titular : null);
     if (!persona) persona = await one(`insert into personas(nombre,origen) values($1,'Pasajero') returning *`, [nombre]);
     await q('insert into caso_pasajeros(caso_id,persona_id) values($1,$2) on conflict do nothing', [d.caso_id, persona.id]);
+    const t40 = v => v ? String(v).replace(/\s+/g, '').slice(0, 40) : null;
+    // los datos quedan en la persona, listos para copiar al reservar
+    if (tipo === 'Pasaporte') await q('update personas set pasaporte=coalesce($1,pasaporte), pasaporte_vence=coalesce($2,pasaporte_vence), dni=coalesce(dni,$3) where id=$4', [t40(r.numero), fechaOk(r.vencimiento), t40(r.dni), persona.id]);
+    if (tipo === 'DNI') await q('update personas set dni=coalesce($1,dni), dni_vence=coalesce($2,dni_vence) where id=$3', [t40(r.numero || r.dni), fechaOk(r.vencimiento), persona.id]);
+    if (tipo === 'Visa') await q('update personas set visa_numero=coalesce($1,visa_numero), visa_emision=coalesce($2,visa_emision), visa_vence=coalesce($3,visa_vence) where id=$4', [t40(r.numero), fechaOk(r.emision), fechaOk(r.vencimiento), persona.id]);
     if (['Pasaporte', 'DNI'].includes(tipo)) {
       await q(`update personas set nacimiento=coalesce(nacimiento,$1), documento=coalesce(documento,$2) where id=$3`, [fechaOk(r.nacimiento), r.numero ? String(r.numero).slice(0, 40) : null, persona.id]);
       if (persona.origen === 'Pasajero' && norm(persona.nombre) !== n) await q('update personas set nombre=$1 where id=$2', [nombre, persona.id]); // como figura en el documento
     }
   }
   await q('update documentos set tipo=$1, persona_id=$2, vence=$3, legible=$5 where id=$4', [tipo, persona?.id || null, fechaOk(r?.vencimiento), d.id, r?.legible === false ? false : true]);
-  if (persona && ['Pasaporte', 'DNI'].includes(tipo)) require('./respuestas').revisarDocs(d.caso_id); // ¿ya mandó la de todos?
+  if (persona && d.caso_id && ['Pasaporte', 'DNI'].includes(tipo)) require('./respuestas').revisarDocs(d.caso_id); // ¿ya mandó la de todos?
+  if (!d.caso_id) return r;
   if (tipo === 'Comprobante' && !await require('./respuestas').comprobanteSena(d.caso_id, { monto: montoDe(r?.monto), moneda: r?.moneda }))
     await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [d.caso_id, 'Llegó un comprobante de pago por el chat: revisalo y cargá el pago']);
-  const datos = [r?.numero && 'n° ' + r.numero, fechaOk(r?.nacimiento) && 'nació ' + r.nacimiento, fechaOk(r?.vencimiento) && 'vence ' + r.vencimiento, r?.pais_visa && 'visa de ' + r.pais_visa].filter(Boolean).join(', ');
+  const datos = [r?.numero && 'n° ' + r.numero, r?.dni && tipo !== 'DNI' && 'DNI ' + r.dni, fechaOk(r?.nacimiento) && 'nació ' + r.nacimiento, fechaOk(r?.vencimiento) && 'vence ' + r.vencimiento, r?.pais_visa && 'visa de ' + r.pais_visa].filter(Boolean).join(', ');
   await anotar(d.caso_id, persona
     ? `La IA leyó ${tipo === 'DNI' ? 'el DNI' : tipo === 'Pasaporte' ? 'el pasaporte' : 'el documento (' + tipo.toLowerCase() + ')'} de ${nombre}${datos ? ': ' + datos : ''}. Quedó cargado en el pasajero.${r?.legible === false ? ' Ojo: no se lee del todo bien, revisalo.' : ''}`
     : tipo === 'Comprobante' ? 'La IA ve un comprobante de pago en el chat: revisalo y cargá el pago.' : `La IA no ve un documento de un pasajero en el archivo (${tipo.toLowerCase()}). Quedó guardado en Documentos.`);

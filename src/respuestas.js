@@ -120,12 +120,12 @@ async function pedirDocs(casoId) {
   const c = await one('select c.*, p.nombre, p.whatsapp from casos c join personas p on p.id=c.persona_id where c.id=$1', [casoId]);
   if (!c || c.docs_pedidos_en) return;
   const ds = await q(`select * from destinos where caso_id=$1 and estado not in ('descartado','no_eligio')`, [casoId]);
-  const telefono = !c.whatsapp ? '\n• Un teléfono de contacto' : '';
+  const telefono = !c.whatsapp ? ' Y un teléfono de contacto.' : '';
   const vt = ds.filter(d => d.visa_necesita).map(d => d.visa_tiene);
-  const visa = vt.includes('tiene') || c.visa === 'tiene' ? '\n• La visa de cada pasajero (nos contaron que ya la tienen)' : vt.includes('tramitamos') || c.visa === 'tramitamos' ? '\n• Para la visa, que la tramitamos nosotros, con el pasaporte alcanza: si necesitamos algo más te avisamos' : '';
+  const visa = vt.includes('tiene') || c.visa === 'tiene' ? ' Y una foto de la visa de cada uno (nos contaron que ya la tienen).' : vt.includes('tramitamos') || c.visa === 'tramitamos' ? ' Para la visa, que la tramitamos nosotros, con el pasaporte alcanza: si necesitamos algo más te avisamos.' : '';
   const n = viajan(c);
   const texto = reglas.completar((await reglas.mensajes()).pedir_docs, { nombre: reglas.primerNombre(c.nombre), destino: ds.find(d => d.estado === 'eligio')?.nombre || c.destino || 'tu viaje', telefono, visa })
-    + (n > 1 ? `\n\nSon ${n} pasajeros: necesitamos la de cada uno (vos y ${n === 2 ? 'tu acompañante' : `tus ${n - 1} acompañantes`}).` : '');
+    + (n > 1 ? `\n\nSon ${n} pasajeros: necesitamos el pasaporte de cada uno (vos y ${n === 2 ? 'tu acompañante' : `tus ${n - 1} acompañantes`}).` : '');
   await q(`update casos set fase='venta', etapa='docs', docs_pedidos_en=now(), actualizado=now() where id=$1`, [casoId]);
   await log(casoId, 'CRM', `4.1 · Pasa a Cliente: se le pide la documentación de los ${n} pasajero${n > 1 ? 's' : ''}. Cuando llegue cada documento, la IA lo lee y arma el pasajero.`);
   await salirSolo(casoId, texto, 'pedir_docs', 'el pedido de documentación', 'Pedirle la documentación de los pasajeros');

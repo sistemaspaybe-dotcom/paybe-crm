@@ -136,7 +136,19 @@ alter table casos add column if not exists prop_ajustes text; -- los ajustes que
 alter table casos add column if not exists prop_vueltas int;
 alter table cotizaciones add column if not exists pax int;
 alter table pagos add column if not exists tipo_cambio numeric; -- pesos por dólar, cuando se paga en otra moneda que la del viaje
-alter table pagos add column if not exists nota text; -- para cuántas personas se cotizó (los ítems por grupo se dividen por esto)
+alter table pagos add column if not exists nota text;
+alter table personas add column if not exists dni text;
+alter table personas add column if not exists dni_vence date;
+alter table personas add column if not exists pasaporte text;
+alter table personas add column if not exists pasaporte_vence date;
+alter table personas add column if not exists visa_numero text;
+alter table personas add column if not exists visa_emision date;
+alter table personas add column if not exists visa_vence date;
+alter table personas add column if not exists cuit text;
+alter table personas add column if not exists extra text;
+alter table personas add column if not exists familia_de int; -- la cabeza de familia (otra persona): la familia queda armada para cotizar
+create table if not exists grupos (id serial primary key, nombre text not null, notas text, creado timestamptz default now());
+alter table casos add column if not exists grupo_id int; -- salida grupal: cada chat/consulta es un pax del grupo, con sus pagos -- para cuántas personas se cotizó (los ítems por grupo se dividen por esto)
 alter table casos add column if not exists sin_bot boolean; -- venta cargada a mano: el bot no le manda nada solo
 alter table destinos add column if not exists dias_max int; -- flexibles: de dias a dias_max (ej. 8 a 10 días); desde/hasta = entre qué fechas puede viajar
 alter table cotizaciones add column if not exists sale date; -- fechas del viaje cotizado (si eran flexibles, las elige Paybe al cotizar)

@@ -308,14 +308,36 @@ app.get('/persona/:id', wrap(async (req, res) => {
   const cs = await q('select * from casos where persona_id=$1 order by creado desc', [p.id]);
   const docs = await q('select id, tipo, nombre, vence, creado from documentos where persona_id=$1 order by id', [p.id]);
   const viajes = await q('select c.id, c.destino, c.fase, c.etapa, t.nombre titular from caso_pasajeros cp join casos c on c.id=cp.caso_id join personas t on t.id=c.persona_id where cp.persona_id=$1 order by c.creado desc', [p.id]);
-  page(req, res, p.nombre, `<h1>${esc(p.nombre)}</h1>${p.instagram_user ? `<p><a target=_blank href="https://www.instagram.com/${encodeURIComponent(p.instagram_user)}/">Instagram: @${esc(p.instagram_user)}</a></p>` : ''}<div class="card"><form method=post action=/persona/${p.id} class="f"><div><label>Nombre</label><input name=nombre value="${esc(p.nombre)}"></div><div><label>WhatsApp</label><input name=whatsapp value="${esc(p.whatsapp)}"></div><div><label>Mail</label><input name=mail value="${esc(p.mail)}"></div>
-  <div><label>Fecha de nacimiento</label><input type=date name=nacimiento value="${p.nacimiento ? new Date(p.nacimiento).toISOString().slice(0, 10) : ''}"></div><div><label>N° de pasaporte o DNI</label><input name=documento value="${esc(p.documento)}"></div><div style="grid-column:1/-1"><label>Lo que sabemos (gustos, documentos, con quién viaja)</label><textarea name=notas rows=4>${esc(p.notas)}</textarea></div><div><button class="p">Guardar</button></div></form></div>
+  const PAX = require('./src/pax'), cabeza = p.familia_de ? await one('select id, nombre from personas where id=$1', [p.familia_de]) : null;
+  const fam = cabeza ? [] : await q('select * from personas where familia_de=$1 order by nombre', [p.id]);
+  page(req, res, p.nombre, `<h1>${esc(p.nombre)}</h1>${p.instagram_user ? `<p><a target=_blank href="https://www.instagram.com/${encodeURIComponent(p.instagram_user)}/">Instagram: @${esc(p.instagram_user)}</a></p>` : ''}${PAX.ESTILO}<div class="card"><h2>Datos para reservar</h2><p class=mut style="font-size:13px;margin:4px 0 0">Clic en un dato para copiarlo.</p><div class=pax-d>${PAX.campos(p) || '<span class=mut>Todavía sin datos: subí la foto del pasaporte y se cargan solos.</span>'}</div></div>
+  <div class="card"><h2>Ficha</h2><form method=post action=/persona/${p.id} class="f">${PAX.formFicha(p)}<div><label>WhatsApp</label><input name=whatsapp value="${esc(p.whatsapp)}"></div><div><label>Mail</label><input name=mail value="${esc(p.mail)}"></div>
+  <div style="grid-column:1/-1"><label>Lo que sabemos (gustos, con quién viaja)</label><textarea name=notas rows=3>${esc(p.notas)}</textarea></div><div><button class="p">Guardar</button></div></form></div>
+  <div class="card" id=familia><h2>👨‍👩‍👧 Familia</h2>${cabeza ? `<p>Es parte de la familia de <a href="/persona/${cabeza.id}"><b>${esc(cabeza.nombre)}</b></a>. <form method=post action=/persona/${p.id}/familia style="display:inline"><input type=hidden name=salir value=1><button style="padding:4px 10px;font-size:12px">Sacar de la familia</button></form></p>` : `<p class=mut style="font-size:13px">${esc(p.nombre)} es la cabeza de familia: los que sumes acá quedan en su ficha y se agregan juntos a cada viaje.</p>
+    ${fam.map(f => `<div style="border:1px solid #F0E6E1;border-radius:10px;padding:8px 12px;margin-top:8px"><div class=row style="justify-content:space-between"><a href="/persona/${f.id}"><b>${esc(f.nombre)}</b></a><form method=post action=/persona/${f.id}/familia><input type=hidden name=salir value=1><input type=hidden name=volver value=${p.id}><button style="padding:4px 10px;font-size:12px">Sacar</button></form></div><div class=pax-d>${PAX.campos(f)}</div></div>`).join('')}
+    <details style="margin-top:10px"><summary class=btn style="list-style:none;cursor:pointer;display:inline-block">+ Sumar a la familia</summary><form method=post action=/persona/${p.id}/familiar class=f style="margin-top:8px">${PAX.formFicha({})}<div><button class=p>Sumar</button></div></form></details>`}</div>
   <div class="card"><h2>Documentos</h2>${docs.length ? `<table>${docs.map(d => `<tr><td><a target=_blank rel=noopener href="/documento/${d.id}">📎 ${esc(d.tipo)}</a> <span class=mut>${esc(d.nombre)}</span></td><td class=mut>${d.vence ? 'vence ' + fechaDia(d.vence) : ''}</td><td class=mut>subido ${fecha(d.creado)}</td><td><form method=post action=/documento/${d.id}/borrar onsubmit="return confirm('¿Borrar este documento?')"><button style="padding:4px 10px;font-size:12px">Borrar</button></form></td></tr>`).join('')}</table>` : '<p class=mut>Todavía no tiene documentos.</p>'}
   <form method=post action=/persona/${p.id}/documento class=row style="gap:6px;margin-top:10px;flex-wrap:wrap"><select name=tipo style="width:auto">${['Pasaporte', 'DNI', 'Visa', 'Certificado de vacunas', 'Partida de nacimiento', 'Autorización de viaje (menores)', 'Otro'].map(t => `<option>${t}</option>`).join('')}</select>${app.locals.campoArchivo('')}<label style="margin:0;font-weight:400" class=mut>Vence <input type=date name=vence style="width:auto"></label><button onclick="if(!this.form.archivo_b64.value){alert('Elegí el archivo');return false}">Subir documento</button></form></div>
   ${viajes.length ? `<div class="card"><h2>Viajes como pasajero</h2><table>${viajes.map(c => `<tr><td><a href="/caso/${c.id}">${esc(c.destino || 'Viaje')}</a></td><td class=mut>${esc(c.titular)}</td><td>${esc(FASES[c.fase].etapas[c.etapa] || c.etapa)}</td></tr>`).join('')}</table></div>` : ''}
   <div class="card"><h2>Consultas</h2><table>${cs.map(c => `<tr><td><a href="/caso/${c.id}">${esc(c.destino || c.servicio || 'Consulta')}</a></td><td>${chipFase(c.fase)}${FASES[c.fase].nombre} · ${esc(FASES[c.fase].etapas[c.etapa])}</span></td><td class=mut>${fecha(c.creado)}</td></tr>`).join('')}</table></div>`, '/personas');
 }));
-app.post('/persona/:id', wrap(async (req, res) => { const b = req.body; await q('update personas set nombre=$1,whatsapp=$2,mail=$3,notas=$4,nacimiento=$5,documento=$6 where id=$7', [b.nombre, b.whatsapp, b.mail, b.notas, b.nacimiento || null, b.documento || null, req.params.id]); res.redirect('/persona/' + req.params.id); }));
+app.post('/persona/:id', wrap(async (req, res) => {
+  const b = req.body, f = require('./src/pax').leerFicha(b);
+  await q(`update personas set nombre=coalesce($1,nombre), whatsapp=$2, mail=$3, notas=$4, nacimiento=$5, documento=coalesce($6,documento), dni=$7, dni_vence=$8, pasaporte=$9, pasaporte_vence=$10, visa_numero=$11, visa_emision=$12, visa_vence=$13, cuit=$14, extra=$15 where id=$16`,
+    [f.nombre, b.whatsapp, b.mail, b.notas, f.nacimiento, f.pasaporte || f.dni, f.dni, f.dni_vence, f.pasaporte, f.pasaporte_vence, f.visa_numero, f.visa_emision, f.visa_vence, f.cuit, f.extra, req.params.id]);
+  res.redirect('/persona/' + req.params.id);
+}));
+// familia: alguien nuevo en la familia de esta persona (la cabeza), o sacarlo
+app.post('/persona/:id/familiar', wrap(async (req, res) => {
+  const f = require('./src/pax').leerFicha(req.body); if (!f.nombre) return res.redirect('/persona/' + req.params.id + '#familia');
+  await q(`insert into personas(nombre, origen, nacimiento, documento, dni, dni_vence, pasaporte, pasaporte_vence, visa_numero, visa_emision, visa_vence, cuit, extra, familia_de) values($1,'Pasajero',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+    [f.nombre, f.nacimiento, f.pasaporte || f.dni, f.dni, f.dni_vence, f.pasaporte, f.pasaporte_vence, f.visa_numero, f.visa_emision, f.visa_vence, f.cuit, f.extra, req.params.id]);
+  res.redirect('/persona/' + req.params.id + '#familia');
+}));
+app.post('/persona/:id/familia', wrap(async (req, res) => {
+  if (req.body.salir) await q('update personas set familia_de=null where id=$1', [req.params.id]);
+  res.redirect('/persona/' + (Number(req.body.volver) || req.params.id) + '#familia');
+}));
 
 // ---- cotizaciones ----
 app.get('/cotizaciones', wrap(async (req, res) => {

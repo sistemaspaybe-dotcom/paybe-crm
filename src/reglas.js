@@ -43,7 +43,7 @@ const DEFAULTS = {
     saldo_30: '¡Hola {nombre}! Te recordamos que el saldo de {destino} se completa hasta {saldo_hasta}: queda una semana. ¿Lo coordinamos así dejamos todas las reservas confirmadas?',
     saludo: '¡Hola! Gracias por escribirnos 😊 Contanos en qué te podemos ayudar y te armamos la cotización. En Paybe hacemos:\n• Viajes a medida\n• Salidas grupales\n• Aéreos\n• Hoteles\n• Visas\n• Alquiler de autos\n• Asistencia al viajero\n\n¿Qué viaje estás pensando?',
     presupuesto_bajo: '¡Hola {nombre}! Gracias por escribirnos 😊 En Paybe cuidamos mucho la calidad de cada viaje (hoteles, traslados, asistencia y que todo salga bien), y para {destino} en esas fechas eso arranca en {minimo} por persona. Te proponemos tres caminos: sumar un poco al presupuesto, hacerlo con menos días, o pensar otro destino que con lo que tenés en mente te dé un viajazo. ¿Cuál te cierra más?',
-    pedir_docs: '¡Genial, {nombre}! Ya estamos con las reservas de {destino} ✈️ Para dejar todo listo necesitamos de cada pasajero:\n• Nombre y apellido tal como figuran en el pasaporte\n• Fecha de nacimiento\n• Foto del pasaporte (vigente al menos 6 meses después de la vuelta) o del DNI si viajan por la región\n• Si viajan menores: partida de nacimiento y autorización de viaje si no viajan con ambos padres{telefono}{visa}\nMandanos todo por acá cuando lo tengas. ¡Gracias!',
+    pedir_docs: '¡Genial, {nombre}! Ya estamos con las reservas de {destino} ✈️ Para dejar todo listo, mandanos por acá una foto del pasaporte de cada pasajero (vigente al menos 6 meses después de la vuelta), bien nítida y sin reflejos. Con eso cargamos todos los datos.{telefono}{visa}\nSi viajan menores, sumá la partida de nacimiento y, si no viajan con ambos padres, la autorización de viaje. ¡Gracias!',
     confirmar: '¡Perfecto, {nombre}, gracias! Entonces te armamos {cuantas}:\n{detalle}\n\n¿Está bien así? ¿Querés sumar algo más, alguna ciudad o algo que no quieras dejar de hacer? 😊',
     prop_confirma_si: '¡Genial, {nombre}! 🙌 Te repaso todo antes de confirmar:\n\n✈️ {viaje}{fechas}\n👥 {personas}\n💵 {precio} por persona · {total} en total\n\n✅ Incluye:\n{incluye}{opcionales}{no_incluye}\n\n¿Confirmamos así?',
     prop_cual: '¡Genial, {nombre}! 🙌 ¿Con cuál avanzamos?\n{opciones}',
@@ -121,6 +121,12 @@ async function migrar() {
     for (const [k, v] of Object.entries(viejos)) if (m[k] === v) { delete m[k]; cambio = true; }
     if (cambio) await guardar('mensajes', m);
     await q("insert into ajustes(clave,valor) values('migracion_cuentas_0212','1') on conflict do nothing");
+  }
+  // 11/12 (feedback de Sol): para los documentos solo se pide la foto del pasaporte (los datos los lee la IA)
+  if (!await one("select 1 from ajustes where clave='migracion_docs_1112'")) {
+    const g = await one("select valor from ajustes where clave='reglas_mensajes'");
+    if (g) { const m = JSON.parse(g.valor); if (m.pedir_docs && /Nombre y apellido tal como/.test(m.pedir_docs)) { delete m.pedir_docs; await guardar('mensajes', m); } }
+    await q("insert into ajustes(clave,valor) values('migracion_docs_1112','1') on conflict do nothing");
   }
   if (!await one("select 1 from ajustes where clave='migracion_mensajes_2711'")) {
     const m = { ...(await leer('mensajes')) }; let cambio = false;

@@ -86,7 +86,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
       q('select * from chats where caso_id=$1 order by creado desc', [c.id]),
       q('select * from pagos where caso_id=$1 order by fecha', [c.id]),
       q('select id, pago_id, nombre from comprobantes where caso_id=$1 order by id', [c.id]),
-      q(`select p.id, p.nombre, p.nacimiento, p.documento, (select coalesce(json_agg(json_build_object('id',d.id,'tipo',d.tipo,'nombre',d.nombre,'vence',d.vence,'legible',d.legible) order by d.id),'[]') from documentos d where d.persona_id=p.id) docs
+      q(`select p.*, (select coalesce(json_agg(json_build_object('id',d.id,'tipo',d.tipo,'nombre',d.nombre,'vence',d.vence,'legible',d.legible) order by d.id),'[]') from documentos d where d.persona_id=p.id) docs
          from caso_pasajeros cp join personas p on p.id=cp.persona_id where cp.caso_id=$1 order by cp.creado`, [c.id]),
       q('select * from reservas where caso_id=$1 order by id', [c.id]),
       q('select * from cotizaciones where caso_id=$1 order by destino_id, version, id', [c.id]),
@@ -347,18 +347,23 @@ module.exports = function (app, { wrap, page, log, hace }) {
     // pasajeros de la venta, cada uno es una persona con sus documentos (quedan guardados para el próximo viaje)
     const DOC_TIPOS = ['Pasaporte', 'DNI', 'Visa', 'Certificado de vacunas', 'Partida de nacimiento', 'Autorización de viaje (menores)', 'Otro'];
     const esperados = String(c.cuantos || '').match(/\d+/g)?.reduce((a, x) => a + Number(x), 0) || 0;
-    const tieneId = x => (x.docs || []).some(d => ['Pasaporte', 'DNI'].includes(d.tipo));
+    const tieneId = x => !!(x.pasaporte || (x.docs || []).some(d => ['Pasaporte', 'DNI'].includes(d.tipo)));
     const faltanDocs = pasajeros.filter(x => !tieneId(x)).length + Math.max(0, esperados - pasajeros.length);
     const yaEsTitular = pasajeros.some(x => x.id === c.persona_id);
-    const tarjetaPasajeros = c.fase !== 'venta' ? '' : `<div class="card" id=pasajeros><div class="row" style="justify-content:space-between"><h2 style="margin:0">🧳 Pasajeros y documentos</h2><span class="chip ${faltanDocs ? 'op' : 've'}">${pasajeros.length}${esperados ? ' de ' + esperados : ''} cargados${faltanDocs ? ' · faltan documentos' : ' · completo ✓'}</span></div>
+    // 🧳 todo en uno: cada pasajero con sus datos para copiar al reservar (la IA los completa con la foto del pasaporte), sus documentos y el ZIP
+    const titularP = await one('select * from personas where id=$1', [c.persona_id]);
+    const familia = c.fase !== 'venta' ? [] : await q('select * from personas where (familia_de=$1 or id=$1 or ($2::int is not null and (familia_de=$2 or id=$2))) and id <> all($3::int[]) order by nombre', [c.persona_id, titularP?.familia_de || null, pasajeros.map(x => x.id)]);
+    const PAX = require('./pax');
+    const tarjetaPasajeros = c.fase !== 'venta' ? '' : `${PAX.ESTILO}<div class="card" id=pasajeros><div class="row" style="justify-content:space-between"><h2 style="margin:0">🧳 Pasajeros</h2><span class=row style="gap:8px"><span class="chip ${faltanDocs ? 'op' : 've'}">${pasajeros.length}${esperados ? ' de ' + esperados : ''}${faltanDocs ? ' · faltan pasaportes' : ' · completo ✓'}</span>${docsTodos.length + comps.length ? `<a class="btn" style="padding:5px 12px;font-size:13px" href="/caso/${c.id}/documentos.zip">⬇ Todos los documentos</a>` : ''}</span></div>
+      <p class=mut style="margin:6px 0 0;font-size:13px">Clic en un dato para copiarlo.</p>
       ${pasajeros.map(x => `<div style="border:1px solid #F0E6E1;border-radius:12px;padding:12px 14px;margin-top:10px">
-        <div class="row" style="justify-content:space-between"><span><a href="/persona/${x.id}"><b>${esc(x.nombre)}</b></a> <span class=mut>${x.nacimiento ? '· nació el ' + fechaDia(x.nacimiento) : ''}${x.documento ? ' · doc. ' + esc(x.documento) : ''}</span></span>
-        <form method=post action=/caso/${c.id}/pasajero/${x.id}/quitar onsubmit="return confirm('¿Sacar a ${esc(x.nombre)} de este viaje? Sus documentos quedan guardados en la persona.')"><button style="padding:4px 10px;font-size:12px">Sacar del viaje</button></form></div>
-        <div class=row style="gap:6px;margin-top:8px;flex-wrap:wrap">${(x.docs || []).map(d => `<a class="chip ve" target=_blank rel=noopener href="/documento/${d.id}" title="${esc(d.nombre)}">📎 ${esc(d.tipo)}${d.vence ? ' · vence ' + fechaDia(d.vence) : ''}</a>`).join('')}${tieneId(x) ? '' : '<span class="chip op">Falta pasaporte o DNI</span>'}</div>
-        <form method=post action=/persona/${x.id}/documento class=row style="gap:6px;margin-top:8px;flex-wrap:wrap"><input type=hidden name=caso value=${c.id}><select name=tipo style="width:auto">${DOC_TIPOS.map(t => `<option>${t}</option>`).join('')}</select>${campoArchivo('')}<label style="margin:0;font-weight:400" class=mut>Vence <input type=date name=vence style="width:auto"></label><button onclick="if(!this.form.archivo_b64.value){alert('Elegí el archivo');return false}">Subir documento</button></form></div>`).join('')}
-      <form method=post action=/caso/${c.id}/pasajero class="f" style="margin-top:12px;border-top:1px solid #F0E6E1;padding-top:12px"><div><label>Nombre y apellido (como en el pasaporte)</label><input name=nombre required></div><div><label>Fecha de nacimiento</label><input type=date name=nacimiento></div><div><label>N° de pasaporte o DNI</label><input name=documento></div><div style="align-self:end"><button class="p">+ Agregar pasajero</button></div></form>
-      ${yaEsTitular ? '' : `<form method=post action=/caso/${c.id}/pasajero style="margin-top:6px"><input type=hidden name=titular value=1><button>+ ${esc(c.nombre)} también viaja</button></form>`}
-      <p class=mut style="margin-top:8px;font-size:13px">Cada pasajero queda guardado como persona con sus documentos, así en el próximo viaje ya están.</p></div>`;
+        <div class="row" style="justify-content:space-between"><span><a href="/persona/${x.id}"><b>${esc(x.nombre)}</b></a> <span class=mut style="font-size:13px">${x.id === c.persona_id ? 'Titular' : 'Acompañante'}</span> ${(x.docs || []).map(d => `<a class="chip ve" style="font-size:11px" target=_blank rel=noopener href="/documento/${d.id}" title="${esc(d.nombre)}">📎 ${esc(d.tipo)}</a>`).join(' ')}${tieneId(x) ? '' : ' <span class="chip op" style="font-size:11px">Falta el pasaporte</span>'}</span>
+        <span class=row style="gap:6px"><a class=btn href="/persona/${x.id}" style="padding:4px 10px;font-size:12px">Editar</a><form method=post action=/caso/${c.id}/pasajero/${x.id}/quitar onsubmit="return confirm('¿Sacar a ${esc(x.nombre)} de este viaje? Sus datos quedan guardados en la persona.')"><button style="padding:4px 10px;font-size:12px">Sacar</button></form></span></div>
+        <div class=pax-d>${PAX.campos(x)}</div></div>`).join('')}
+      <form method=post action=/caso/${c.id}/documento class=row style="gap:8px;margin-top:12px;padding:10px 12px;border:1px dashed #CFD5DB;border-radius:10px;flex-wrap:wrap"><input type=hidden name=leer value=1><input type=hidden name=volver value=pax><input type=hidden name=tipo value=Pasaporte><b>📷 Foto de un pasaporte, DNI o visa</b>${campoArchivo('')}<select name=persona style="width:auto"><option value="">De un pasajero nuevo</option>${pasajeros.map(x => `<option value=${x.id}>De ${esc(x.nombre)}</option>`).join('')}</select><button class=p onclick="if(!this.form.archivo_b64.value){alert('Elegí la foto');return false}">Subir y cargar los datos</button><span class=mut style="font-size:12px;flex-basis:100%">La IA lee el documento y completa nombre, pasaporte, DNI, nacimiento, vencimientos y visa.</span></form>
+      <div class=row style="gap:6px;margin-top:8px;flex-wrap:wrap">${yaEsTitular ? '' : `<form method=post action=/caso/${c.id}/pasajero><input type=hidden name=titular value=1><button>+ ${esc(c.nombre)} también viaja</button></form>`}
+      ${familia.length ? `<form method=post action=/caso/${c.id}/familia><button>+ Sumar a la familia (${familia.map(f => esc(reglas.primerNombre(f.nombre))).join(', ')})</button></form>` : ''}
+      <details><summary class=btn style="list-style:none;cursor:pointer">+ Cargar a mano</summary><form method=post action=/caso/${c.id}/pasajero class="f" style="margin-top:8px">${PAX.formFicha({})}<div style="align-self:end"><label style="display:flex;gap:6px;align-items:center;font-weight:500"><input type=checkbox name=familia value=1 style="width:auto"> Es de la familia de ${esc(reglas.primerNombre(c.nombre))}</label><button class="p">Agregar pasajero</button></div></form></details></div></div>`;
 
     // el próximo paso, bien a la vista: qué hay que hacer en esta etapa y el botón para hacerlo
     let proximo = '';
@@ -464,7 +469,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
     <script>(()=>{const f=document.querySelector('#datos form[action$="/datos"]'),m=document.getElementById('autoguardado');if(!f)return;let t;
       // se guarda solo al cambiar un campo (menos cuando hay una opción nueva sin guardar: esa se guarda con su botón)
       f.addEventListener('change',e=>{if(e.target.matches('select[name=etapa],select[name=responsable]'))return;clearTimeout(t);t=setTimeout(async()=>{if(f.querySelector('[name^="o_n"]')){m.textContent='Hay una opción nueva: guardala con su botón';return}
-        m.textContent='Guardando…';try{const r=await fetch(f.action,{method:'POST',body:new URLSearchParams(new FormData(f))});m.textContent=r.ok?'✓ Guardado':'No se pudo guardar'}catch{m.textContent='No se pudo guardar'}},700)})})()</script></div></div><div class=col-chat>${leadsLista}${destinosLista}${personasLista}${c.fase === 'lead' ? '' : await require('./viaje').lista(c)}${docsViaje}<div class=card style="margin-top:14px"><div class=panel-tabs>${hilo ? '<button type=button class=on data-t=chat onclick="verTab(this)">💬 Chat</button>' : ''}<button type=button${hilo ? '' : ' class=on'} data-t=acts onclick="verTab(this)">🕘 Actividad</button><button type=button data-t=rec onclick="verTab(this)">🔔 Recordatorios${avisos.length ? ` <span class=num-rec>${avisos.length}</span>` : ''}</button></div>
+        m.textContent='Guardando…';try{const r=await fetch(f.action,{method:'POST',body:new URLSearchParams(new FormData(f))});m.textContent=r.ok?'✓ Guardado':'No se pudo guardar'}catch{m.textContent='No se pudo guardar'}},700)})})()</script></div></div><div class=col-chat>${leadsLista}${destinosLista}${c.fase === 'venta' ? '' : personasLista}${c.fase === 'lead' ? '' : await require('./viaje').lista(c)}${c.fase === 'venta' ? '' : docsViaje}<div class=card style="margin-top:14px"><div class=panel-tabs>${hilo ? '<button type=button class=on data-t=chat onclick="verTab(this)">💬 Chat</button>' : ''}<button type=button${hilo ? '' : ' class=on'} data-t=acts onclick="verTab(this)">🕘 Actividad</button><button type=button data-t=rec onclick="verTab(this)">🔔 Recordatorios${avisos.length ? ` <span class=num-rec>${avisos.length}</span>` : ''}</button></div>
       ${hilo ? `<div class=t-chat>${hilo.replace('<div class="card" id=chat>', '<div id=chat>').replace(/<h2>Chat(.*?)<\/h2>/, '<span class=mut style="font-size:13px">$1</span>')}</div>` : ''}<div class="t-rel hidden">${relHtml}</div><div class="t-rec hidden"><form method=post action=/caso/${c.id}/aviso class=f style="grid-template-columns:1fr 2fr auto;align-items:end;gap:8px"><label style="margin:0">Cuándo<input type=date name=para required value="${new Date(Date.now() + 864e5 * 2).toISOString().slice(0, 10)}"></label><label style="margin:0">Qué<input name=texto required placeholder="Chequear si contestó"></label><button class="p">+ Agregar</button></form>
       <div class=acts style="margin-top:12px">${avisos.map(a => `<div class=row style="justify-content:space-between;gap:8px;flex-wrap:nowrap"><span>${esc(a.texto)}<div class=mut style="font-size:12px">${fecha(a.para)}</div></span><span class=row style="gap:4px;flex-wrap:nowrap"><form method=post action=/aviso/${a.id}/posponer><button style="padding:4px 10px;font-size:12px">Mañana</button></form><form method=post action=/aviso/${a.id}/hecho><button class="g" style="padding:4px 10px;font-size:12px">Listo</button></form></span></div>`).join('') || '<p class=mut>No hay recordatorios pendientes.</p>'}</div></div>
       <div class=t-acts${hilo ? ' hidden' : ''}><div class=acts>${acts.map(a => `<div>${esc(a.texto)}<div class=mut style="font-size:12px">${esc(a.quien || '')} · ${fecha(a.creada)}</div></div>`).join('') || '<p class=mut>Sin actividad todavía.</p>'}</div></div></div></div></div>
@@ -902,11 +907,20 @@ module.exports = function (app, { wrap, page, log, hace }) {
     let pid = c.persona_id;
     if (!req.body.titular) {
       const nombre = String(req.body.nombre || '').trim(); if (!nombre) return res.redirect('/caso/' + c.id + '#pasajeros');
-      pid = (await one(`insert into personas(nombre, origen, nacimiento, documento, notas) values($1,'Pasajero',$2,$3,$4) returning id`, [nombre, n2(req.body.nacimiento), n2(String(req.body.documento || '').trim()), `Viaja en la consulta ${c.id}`])).id;
+      const f = require('./pax').leerFicha(req.body);
+      pid = (await one(`insert into personas(nombre, origen, nacimiento, documento, notas, dni, dni_vence, pasaporte, pasaporte_vence, visa_numero, visa_emision, visa_vence, cuit, extra, familia_de) values($1,'Pasajero',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning id`, [nombre, f.nacimiento, f.pasaporte || f.dni || n2(String(req.body.documento || '').trim()), `Viaja en la consulta ${c.id}`, f.dni, f.dni_vence, f.pasaporte, f.pasaporte_vence, f.visa_numero, f.visa_emision, f.visa_vence, f.cuit, f.extra, req.body.familia ? c.persona_id : null])).id;
     }
     await q('insert into caso_pasajeros(caso_id, persona_id) values($1,$2) on conflict do nothing', [c.id, pid]);
     await log(c.id, req.session.quien, 'Pasajero agregado: ' + (await one('select nombre from personas where id=$1', [pid])).nombre + '.');
     res.redirect('/caso/' + c.id + (req.body.volver === 'rel' ? '?tab=rel' : '#pasajeros'));
+  }));
+  // la familia del titular (cabeza de familia y los suyos) viaja entera
+  app.post('/caso/:id/familia', wrap(async (req, res) => {
+    const c = await one('select c.id, c.persona_id, p.familia_de from casos c join personas p on p.id=c.persona_id where c.id=$1', [req.params.id]); if (!c) return res.redirect('/');
+    const fs = await q('select id, nombre from personas where familia_de=$1 or id=$1 or ($2::int is not null and (familia_de=$2 or id=$2))', [c.persona_id, c.familia_de]);
+    for (const f of fs) await q('insert into caso_pasajeros(caso_id, persona_id) values($1,$2) on conflict do nothing', [c.id, f.id]);
+    await log(c.id, req.session.quien, 'Se sumó la familia al viaje: ' + fs.map(f => f.nombre).join(', ') + '.');
+    res.redirect('/caso/' + c.id + '#pasajeros');
   }));
   app.post('/caso/:id/pasajero/:pid/quitar', wrap(async (req, res) => {
     await q('delete from caso_pasajeros where caso_id=$1 and persona_id=$2', [req.params.id, req.params.pid]);
@@ -918,15 +932,18 @@ module.exports = function (app, { wrap, page, log, hace }) {
     const b = req.body, c = await one('select id from casos where id=$1', [req.params.id]); if (!c) return res.status(404).send('No existe');
     if (b.archivo_b64) {
       const pid = b.persona && await one('select 1 from caso_pasajeros where caso_id=$1 and persona_id=$2', [c.id, b.persona]) ? Number(b.persona) : null;
-      await q('insert into documentos(persona_id,caso_id,tipo,nombre,mime,datos) values($1,$2,$3,$4,$5,$6)', [pid, c.id, String(b.tipo || 'Otro').slice(0, 60), String(b.archivo_nombre || 'documento').slice(0, 200), String(b.archivo_tipo || 'application/octet-stream').slice(0, 100), Buffer.from(String(b.archivo_b64), 'base64')]);
-      await log(c.id, req.session.quien, `Documento subido: ${b.tipo}.`);
+      const d = await one('insert into documentos(persona_id,caso_id,tipo,nombre,mime,datos) values($1,$2,$3,$4,$5,$6) returning id', [pid, c.id, String(b.tipo || 'Otro').slice(0, 60), String(b.archivo_nombre || 'documento').slice(0, 200), String(b.archivo_tipo || 'application/octet-stream').slice(0, 100), Buffer.from(String(b.archivo_b64), 'base64')]);
+      await log(c.id, req.session.quien, `Documento subido: ${b.tipo || 'foto de documento'}.`);
+      // la IA lo lee y completa los datos del pasajero (si no hay pasajero, lo crea con el nombre del documento)
+      if (b.leer && ia.hayIA()) await require('./documentos').leer(d.id, { persona: pid }).catch(e => console.error('OCR:', e.message));
     }
-    res.redirect('/caso/' + c.id + '?tab=rel');
+    res.redirect('/caso/' + c.id + (b.volver === 'pax' ? '#pasajeros' : '?tab=rel'));
   }));
   app.post('/persona/:id/documento', wrap(async (req, res) => {
     const b = req.body, volver = b.caso ? '/caso/' + Number(b.caso) + '#pasajeros' : '/persona/' + req.params.id;
     if (!b.archivo_b64) return res.redirect(volver);
-    await q('insert into documentos(persona_id,caso_id,tipo,nombre,mime,datos,vence) values($1,$2,$3,$4,$5,$6,$7)', [req.params.id, n2(b.caso), String(b.tipo || 'Otro').slice(0, 60), String(b.archivo_nombre || 'documento').slice(0, 200), String(b.archivo_tipo || 'application/octet-stream').slice(0, 100), Buffer.from(String(b.archivo_b64), 'base64'), n2(b.vence)]);
+    const d = await one('insert into documentos(persona_id,caso_id,tipo,nombre,mime,datos,vence) values($1,$2,$3,$4,$5,$6,$7) returning id', [req.params.id, n2(b.caso), String(b.tipo || 'Otro').slice(0, 60), String(b.archivo_nombre || 'documento').slice(0, 200), String(b.archivo_tipo || 'application/octet-stream').slice(0, 100), Buffer.from(String(b.archivo_b64), 'base64'), n2(b.vence)]);
+    if (ia.hayIA()) await require('./documentos').leer(d.id, { persona: Number(req.params.id) }).catch(e => console.error('OCR:', e.message)); // completa los datos solo
     if (b.caso) { const p = await one('select nombre from personas where id=$1', [req.params.id]); await log(Number(b.caso), req.session.quien, `Documento subido: ${b.tipo} de ${p?.nombre}.`); }
     res.redirect(volver);
   }));
