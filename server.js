@@ -262,6 +262,7 @@ app.post('/reserva/:id/toggle', wrap(async (req, res) => {
 }));
 require('./src/viaje').rutas(app, { wrap, log });
 require('./src/rutas')(app, { wrap, page, log, hace });
+require('./src/grupos')(app, { wrap, page, log });
 // acciones de etapa
 app.post('/caso/:id/:accion', wrap(async (req, res, next) => {
   const a = ACCIONES[req.params.accion]; if (!a) return next();
