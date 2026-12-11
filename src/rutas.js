@@ -33,15 +33,7 @@ const SEM = { verde: ['🟢', 'Para cotizar', '#E0F0E6', '#1E5A3A'], amarillo: [
 const n2 = v => v === '' || v == null ? null : v;
 const plata = v => Math.round(Number(v) || 0);
 const enVentana = async casoId => !!await one(`select 1 from mensajes where caso_id=$1 and entrante and creado > now() - interval '24 hours'`, [casoId]);
-const totales = items => {
-  let costo = 0, precio = 0;
-  let opcionales = 0;
-  for (const i of items) {
-    const c = Number(i.costo) || 0, p = c * (1 + (Number(i.margen) || 0) / 100);
-    if ((i.uso || 'incluido') === 'incluido') { costo += c; precio += p; } else if (i.uso === 'opcional') opcionales += p;
-  }
-  return { opcionales: Math.round(opcionales), costo: Math.round(costo), precio: Math.round(precio), margen: Math.round(precio - costo), pct: precio ? Math.round((precio - costo) / precio * 1000) / 10 : 0 };
-};
+const { esAereo, esHotel, porDe, ppItem, totales, REGIMEN, extrasItem } = require('./items');
 
 // subpestañas (como las de Salesforce): la ficha del lead y cada cotización abierta, siempre visibles arriba
 const subtabs = (c, ds, cots, activo) => {
@@ -289,7 +281,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
     const campo = (l, v, ancho) => `<div${ancho ? ' style="grid-column:1/-1"' : ''}><label>${l}</label><div style="padding:9px 10px;border:1px solid #F0E6E1;border-radius:10px;background:#FAFBFC;min-height:20px">${v || '<span class=mut>—</span>'}</div></div>`;
     const fd = v => v ? fechaDia(v) : '';
     const loConfirmado = !kOk ? '' : (() => {
-      const its = (kOk.items || []).filter(i => (i.item || i.detalle) && (i.uso || 'incluido') !== 'alternativa');
+      const its = (kOk.items || []).filter(i => (i.item || i.detalle) && !['alternativa', 'interna'].includes(i.uso || 'incluido'));
       const grupo = re => its.filter(i => (i.uso || 'incluido') === 'incluido' && re.test(i.item || '')).map(i => esc([i.detalle || i.item, i.proveedor].filter(Boolean).join(' · ')) + (i.link ? ` <a href="${esc(i.link)}" target=_blank rel=noopener>↗</a>` : '')).join('<br>');
       const otros = its.filter(i => (i.uso || 'incluido') === 'incluido' && !/a[ée]reo|vuelo|pasaje|hotel|aloja|traslado|asistencia|seguro/i.test(i.item || '')).map(i => esc([i.item, i.detalle].filter(Boolean).join(': '))).join('<br>');
       const opc = its.filter(i => i.uso === 'opcional').map(i => esc([i.item, i.detalle].filter(Boolean).join(': '))).join('<br>');
@@ -686,21 +678,31 @@ module.exports = function (app, { wrap, page, log, hace }) {
       { item: 'Asistencia al viajero', detalle: '', proveedor: '', costo: '', margen: 20 }]);
     const filasTotal = Math.max(8, items.length + 2);
     while (items.length < filasTotal) items.push({ item: '', detalle: '', proveedor: '', costo: '', margen: 20 });
-    const USOS = { incluido: 'Incluido', opcional: 'Opcional', alternativa: 'Alternativa (interna)' };
+    const USOS = { incluido: 'Incluido', alt_hotel: 'Otra opción de alojamiento', opcional: 'Opcional a sumar', interna: 'Interna (no sale)' };
+    const usoDe = i => i.uso === 'alternativa' ? 'interna' : (i.uso || 'incluido');
+    const paxN = k.pax || (Number(c.adultos) || 0) + (Number(c.menores) || 0) || String(c.cuantos || '').match(/\d+/g)?.reduce((a, x) => a + Number(x), 0) || 1;
     const mon = k.moneda === 'ARS' ? 'ARS' : 'USD';
-    const fila = (i, n) => `<tr><td><input name="item_${n}" value="${esc(i.item)}" placeholder="Ítem"><input name="detalle_${n}" value="${esc(i.detalle)}" placeholder="Detalle" style="margin-top:4px;font-size:13px"></td><td><input name="proveedor_${n}" value="${esc(i.proveedor)}"><div class=row style="gap:4px;margin-top:4px;flex-wrap:nowrap"><input name="link_${n}" value="${esc(i.link || '')}" placeholder="Link (opcional)" inputmode=url style="font-size:13px;min-width:0">${/^https?:\/\//.test(i.link || '') ? `<a class=btn href="${esc(i.link)}" target=_blank rel=noopener title="Abrir el link" style="padding:6px 10px">↗</a>` : ''}</div></td><td><input name="costo_${n}" value="${i.costo ?? ''}" inputmode=decimal class=costo style="text-align:right"></td><td><input name="margen_${n}" value="${i.margen ?? ''}" inputmode=decimal class=margen style="text-align:right;width:70px"></td><td><select name="uso_${n}" class=uso style="width:auto">${Object.entries(USOS).map(([v, t]) => `<option value=${v}${(i.uso || 'incluido') === v ? ' selected' : ''}>${t}</option>`).join('')}</select></td><td class=precio style="text-align:right;font-weight:700"></td><td><button type=button onclick="otraOpcionItem(this)" title="Otra opción de proveedor para este ítem" style="padding:6px 10px">+</button></td></tr>`;
+    const fila = (i, n) => { const uso = usoDe(i), por = i.item || i.costo ? porDe(i) : 'grupo';
+      return `<tr><td><input name="item_${n}" value="${esc(i.item)}" placeholder="Ítem" class=it><input name="detalle_${n}" value="${esc(i.detalle)}" placeholder="Detalle (ej. Hotel Jatiúca, 4 noches)" style="margin-top:4px;font-size:13px">
+        <div class="x-hotel row" style="gap:6px;margin-top:4px${esHotel(i.item) ? '' : ';display:none'}"><select name="regimen_${n}" style="font-size:13px;width:auto"><option value="">Régimen…</option>${Object.entries(REGIMEN).map(([v, t]) => `<option value=${v}${i.regimen === v ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
+        <div class="x-aereo row" style="gap:8px;margin-top:4px;font-size:13px;flex-wrap:wrap${esAereo(i.item) ? '' : ';display:none'}"><select name="vuelo_${n}" style="font-size:13px;width:auto"><option value="">Vuelo…</option><option value=directo${i.vuelo === 'directo' ? ' selected' : ''}>Directo</option><option value=escala${i.vuelo === 'escala' ? ' selected' : ''}>Con escala corta</option></select><label style="margin:0;font-weight:500;display:flex;gap:4px;align-items:center"><input type=checkbox name="carry_${n}" value=1 style="width:auto"${i.carry ? ' checked' : ''}> Carry on</label><label style="margin:0;font-weight:500;display:flex;gap:4px;align-items:center"><input type=checkbox name="valija_${n}" value=1 style="width:auto"${i.valija ? ' checked' : ''}> Valija</label></div></td>
+      <td><input name="proveedor_${n}" value="${esc(i.proveedor)}"><div class=row style="gap:4px;margin-top:4px;flex-wrap:nowrap"><input name="link_${n}" value="${esc(i.link || '')}" placeholder="Link (opcional)" inputmode=url style="font-size:13px;min-width:0">${/^https?:\/\//.test(i.link || '') ? `<a class=btn href="${esc(i.link)}" target=_blank rel=noopener title="Abrir el link" style="padding:6px 10px">↗</a>` : ''}</div></td>
+      <td><input name="costo_${n}" value="${i.costo ?? ''}" inputmode=decimal class=costo style="text-align:right"><select name="por_${n}" class=por style="font-size:12px;margin-top:4px;width:100%"><option value=persona${por === 'persona' ? ' selected' : ''}>por persona</option><option value=grupo${por === 'grupo' ? ' selected' : ''}>por grupo</option></select></td>
+      <td><input name="margen_${n}" value="${i.margen ?? ''}" inputmode=decimal class=margen style="text-align:right;width:70px"></td>
+      <td><select name="uso_${n}" class=uso style="width:auto">${Object.entries(USOS).map(([v, t]) => `<option value=${v}${uso === v ? ' selected' : ''}>${t}</option>`).join('')}</select></td>
+      <td class=precio style="text-align:right;font-weight:700;font-size:13px"></td><td style="white-space:nowrap"><button type=button onclick="otraOpcionItem(this)" title="Otra opción para este ítem (ej. otro hotel)" style="padding:6px 10px">+</button> <button type=button onclick="this.closest('tr').remove();calc()" title="Borrar esta línea" style="padding:6px 10px">🗑</button></td></tr>`; };
     const chat = await canales.canalDe(c.id), ig_ok = !!chat?.puede;
     const [dsT, cotsT] = await Promise.all([q('select * from destinos where caso_id=$1 order by id', [c.id]), q('select * from cotizaciones where caso_id=$1 order by destino_id, version, id', [c.id])]);
     page(req, res, 'Cotizar ' + d.nombre, `<div class=mut>${FASES[c.fase].nombre}</div>${await tituloCaso(c)}${barraLinks(c)}${subtabs(c, dsT, cotsT, 'd' + d.id)}<h2 style="margin:6px 0 10px">${esc(d.nombre)} · cotización v${k.version}</h2>${k.cambio ? `<div class=aviso><span>✎ <b>Qué hay que cambiar:</b> ${esc(k.cambio)}</span></div>` : ''}
     <div class="card row" style="gap:24px"><span><span class=mut>Viajan</span><br><b>${esc(c.cuantos || '—')}</b></span><span><span class=mut>Fechas</span><br><b>${esc(d.fechas || '—')}${d.dias ? ' · ' + d.dias + ' noches' : ''}</b></span><span><span class=mut>Salen de</span><br><b>${esc(c.salida || '—')}</b></span><span><span class=mut>Presupuesto</span><br><b>${d.presupuesto_usd ? usd(d.presupuesto_usd) + ' pp' : esc(c.presupuesto || '—')}</b></span><span class="chip">⏱ ${hace(k.inicio || k.creada)} cotizando</span></div>
     ${banco.length ? `<div class="card"><h2>Cotizaciones parecidas guardadas</h2><p class=mut>Usá una como base: se copian los ítems y solo actualizás los precios.</p>${banco.map(b => `<div class="row" style="justify-content:space-between;padding:8px 0;border-top:1px solid #F0E6E1"><span><b>${esc(b.viaje)}</b> <span class=mut>· ${esc(b.nombre || '')} · ${esc(b.cuantos || '')} · ${esc(b.estado)}</span></span><span class=row><b>${dinero(b.precio_pp, b.moneda)} pp</b><a class="btn" href="/destino/${d.id}/cotizar?base=${b.id}">Usar como base</a></span></div>`).join('')}</div>` : ''}
     <form method=post action=/cotizacion/${k.id}>
-    <div class="card"><div class="row" style="justify-content:space-between"><h2>Qué incluye · por persona</h2><span class=row><label style="margin:0">Moneda</label><select name=moneda id=moneda style="width:auto"><option value=USD${mon === 'USD' ? ' selected' : ''}>Dólares</option><option value=ARS${mon === 'ARS' ? ' selected' : ''}>Pesos</option></select></span></div>
-    <div style="overflow-x:auto;margin-top:8px"><table style="min-width:820px"><tr><th>Ítem</th><th>Proveedor y link</th><th style="text-align:right">Costo</th><th style="text-align:right">Margen %</th><th>Va como</th><th style="text-align:right">Precio</th><th></th></tr>${items.map(fila).join('')}</table></div>
-    <p class=mut><b>Incluido</b> suma al precio. <b>Opcional</b> sale aparte en la propuesta, con su precio. <b>Alternativa</b> es solo para ustedes (otro hotel en la misma ciudad, aéreo directo o con escalas): no suma ni sale en la propuesta; para usarla, pasala a Incluido. El aéreo suele llevar un margen chico y lo terrestre más. Hoteles: siempre tarifa cancelable. Las filas vacías no se guardan.</p></div>
+    <div class="card"><div class="row" style="justify-content:space-between"><h2>Qué incluye</h2><span class=row><label style="margin:0">Para</label><input name=pax id=pax value="${paxN}" inputmode=numeric style="width:60px;text-align:center"><span class=mut>personas</span><label style="margin:0 0 0 10px">Moneda</label><select name=moneda id=moneda style="width:auto"><option value=USD${mon === 'USD' ? ' selected' : ''}>Dólares</option><option value=ARS${mon === 'ARS' ? ' selected' : ''}>Pesos</option></select></span></div>
+    <div style="overflow-x:auto;margin-top:8px"><table style="min-width:820px"><tr><th>Ítem</th><th>Proveedor y link</th><th style="text-align:right">Costo neto</th><th style="text-align:right">Margen %</th><th>Va como</th><th style="text-align:right">Precio</th><th></th></tr>${items.map(fila).join('')}</table></div>
+    <p class=mut>Cada costo va <b>por persona</b> (el aéreo) o <b>por grupo/habitación</b> (el resto): el precio por persona se calcula solo. <b>Incluido</b> suma al precio. <b>Otra opción de alojamiento</b> sale en la propuesta como alternativa al hotel elegido, con su precio. <b>Opcional a sumar</b> sale aparte, con su precio. <b>Interna</b> es solo para ustedes y no sale. Con 🗑 se borra la línea. Hoteles: siempre tarifa cancelable.</p></div>
     <div class="grid"><div class="card"><h2>Condiciones</h2><div class="f" style="margin-top:8px"><div><label>Sale${d.fechas_tipo === 'flexible' ? ` <span class=mut>(fechas flexibles${d.desde && d.hasta ? ': entre el ' + fechaDia(d.desde) + ' y el ' + fechaDia(d.hasta) + (d.dias ? ', ' + d.dias + (d.dias_max ? ' a ' + d.dias_max : '') + ' noches' : '') : ''}: elegilas acá)</span>` : ''}</label><input type=date name=sale value="${(k.sale || (d.fechas_tipo !== 'flexible' && d.desde)) ? new Date(k.sale || d.desde).toISOString().slice(0, 10) : ''}"></div><div><label>Vuelve</label><input type=date name=vuelve value="${(k.vuelve || (d.fechas_tipo !== 'flexible' && d.hasta)) ? new Date(k.vuelve || d.hasta).toISOString().slice(0, 10) : ''}"></div><div><label>Tarifa válida hasta</label><input type=date name=valida_hasta id=valida value="${k.valida_hasta ? new Date(k.valida_hasta).toISOString().slice(0, 10) : ''}"><div class=row style="margin-top:4px">${[1, 2, 3].map(n => `<button type=button onclick="validez(${n})" style="padding:4px 10px">${n * 24} h</button>`).join('')}</div>${k.valida_hasta ? '' : '<p class=mut style="color:#B84A53">Cargá la fecha de validez de la tarifa nueva.</p>'}</div><div><label>Seña %</label><input name=sena_pct value="${k.sena_pct ?? 50}"></div>
     <div style="grid-column:1/-1"><label>No incluye (sale en la propuesta)</label><input name=no_incluye value="${esc(k.no_incluye)}"></div></div></div>
-    <div class="card" id=resumen><h2>Resumen · por persona</h2><table><tr><td>Costo</td><td id=r_costo style="text-align:right"></td></tr><tr><td>Margen</td><td id=r_margen style="text-align:right"></td></tr><tr><td><b>Precio</b></td><td id=r_precio style="text-align:right;font-size:20px;font-weight:700"></td></tr><tr id=f_opc style="display:none"><td class=mut>Opcionales (aparte)</td><td id=r_opc class=mut style="text-align:right"></td></tr></table>
+    <div class="card" id=resumen><h2>Resumen</h2><table><tr><td>Costo neto (por persona)</td><td id=r_costo style="text-align:right"></td></tr><tr><td>Margen</td><td id=r_margen style="text-align:right"></td></tr><tr><td><b>Precio por persona</b></td><td id=r_precio style="text-align:right;font-size:20px;font-weight:700"></td></tr><tr><td><b>Total del viaje</b></td><td id=r_tot style="text-align:right;font-weight:700"></td></tr><tr><td class=mut>Costo neto total</td><td id=r_ctot class=mut style="text-align:right"></td></tr><tr id=f_opc style="display:none"><td class=mut>Opcionales (aparte)</td><td id=r_opc class=mut style="text-align:right"></td></tr></table>
     <div id=r_presu class="aviso" style="margin-top:8px"></div><div id=r_alerta class="aviso rojo" style="display:none">Margen bajo: menos del 10%. Revisalo antes de mandar.</div><div class=mut id=r_total></div></div></div>
     <div class="card row"><button name=accion value=guardar>Guardar</button><button name=accion value=ver>Guardar y ver la propuesta</button>${ig_ok ? `<button class="p" name=accion value=mandar_chat>Mandar por ${chat.nombre}</button>` : ''}<button class="${ig_ok ? '' : 'p'}" name=accion value=mandar_manual>${ig_ok ? 'Ya la mandé por otro lado' : 'Ya la mandé (WhatsApp o la app)'}</button><button name=accion value=confirmada title="Para cargar ventas de antes o que confirmó por otro lado: no se le manda nada">✓ Ya la confirmó → pasar a Oportunidad</button>
     ${chat && !chat.puede ? `<span class=mut>Pasaron más de ${chat.canal === 'instagram' ? '7 días' : '24 h'} desde su último mensaje: ${chat.nombre} no deja mandarla desde el CRM. Abrí la propuesta, copiá el link y mandalo desde la app.</span>` : ''}</div></form>
@@ -709,12 +711,13 @@ module.exports = function (app, { wrap, page, log, hace }) {
     // + en una fila: otra opción de proveedor para el mismo ítem (entra como Alternativa: no suma hasta elegirla)
     let nFila=Math.max(...[...document.querySelectorAll('input[name^=item_]')].map(i=>+i.name.slice(5)))+1;
     function otraOpcionItem(b){const tr=b.closest('tr'),nu=tr.cloneNode(true),n=nFila++;
-      nu.querySelectorAll('[name]').forEach(el=>{el.name=el.name.replace(/_\\d+$/,'_'+n);if(/^(proveedor|costo|link|detalle)_/.test(el.name))el.value='';if(/^uso_/.test(el.name))el.value='alternativa'});
+      nu.querySelectorAll('[name]').forEach(el=>{el.name=el.name.replace(/_\\d+$/,'_'+n);if(/^(proveedor|costo|link|detalle)_/.test(el.name))el.value='';if(/^uso_/.test(el.name))el.value=/hotel|aloja/i.test(tr.querySelector('.it').value)?'alt_hotel':'interna'});
       nu.querySelectorAll('a.btn').forEach(a=>a.remove());tr.after(nu);calc();nu.querySelector('[name^=proveedor_]').focus()}
     function validez(n){const x=new Date();x.setDate(x.getDate()+n);valida.value=x.toLocaleDateString('en-CA')}
-    function calc(){let c=0,p=0,o=0;const presu=moneda.value==='USD'?presuUSD:0;document.querySelectorAll('tr').forEach(tr=>{const ci=tr.querySelector('.costo');if(!ci)return;const co=parseFloat(ci.value.replace(',','.'))||0,m=parseFloat(tr.querySelector('.margen').value.replace(',','.'))||0,pr=co*(1+m/100),uso=tr.querySelector('.uso').value;
-    if(uso==='incluido'){c+=co;p+=pr}else if(uso==='opcional')o+=pr;tr.style.opacity=uso==='alternativa'?.55:1;tr.querySelector('.precio').textContent=co?f(pr)+(uso==='incluido'?'':uso==='opcional'?' (aparte)':' (no suma)'):''});
-    const mg=p-c,pct=p?mg/p*100:0;r_costo.textContent=f(c);r_margen.textContent=f(mg)+' · '+pct.toFixed(1)+'%';r_precio.textContent=f(p);r_alerta.style.display=p&&pct<10?'':'none';f_opc.style.display=o?'':'none';r_opc.textContent=f(o);
+    function calc(){let c=0,p=0,o=0;const presu=moneda.value==='USD'?presuUSD:0,np=Math.max(parseInt(pax.value)||1,1);document.querySelectorAll('tr').forEach(tr=>{const ci=tr.querySelector('.costo');if(!ci)return;const it=tr.querySelector('.it').value;tr.querySelector('.x-hotel').style.display=/hotel|aloja|posada|resort|caba[ñn]a|departamento|condominio/i.test(it)?'':'none';tr.querySelector('.x-aereo').style.display=/a[ée]reo|vuelo|pasaje/i.test(it)?'':'none';
+      const d=tr.querySelector('.por').value==='grupo'?np:1,co=(parseFloat(ci.value.replace(',','.'))||0)/d,m=parseFloat(tr.querySelector('.margen').value.replace(',','.'))||0,pr=co*(1+m/100),uso=tr.querySelector('.uso').value;
+    if(uso==='incluido'){c+=co;p+=pr}else if(uso==='opcional')o+=pr;tr.style.opacity=uso==='interna'?.55:1;tr.querySelector('.precio').textContent=co?f(pr)+' pp'+(uso==='incluido'?'':uso==='opcional'?' (aparte)':uso==='alt_hotel'?' (otra opción)':' (no sale)'):''});
+    const mg=p-c,pct=p?mg/p*100:0;r_costo.textContent=f(c);r_margen.textContent=f(mg)+' pp · '+pct.toFixed(1)+'%';r_precio.textContent=f(p);r_tot.textContent=f(p*np)+' ('+np+' pers.)';r_ctot.textContent=f(c*np);r_alerta.style.display=p&&pct<10?'':'none';f_opc.style.display=o?'':'none';r_opc.textContent=f(o)+' pp';
     r_presu.style.display=presu&&p?'':'none';r_presu.className='aviso'+(p>presu?' rojo':'');r_presu.textContent=p<=presu?'Dentro del presupuesto ('+f(presu)+') ✓':'Pasa el presupuesto ('+f(presu)+') por '+f(p-presu);
     r_total.textContent=p?'Seña: '+f(p*(parseFloat(document.querySelector('[name=sena_pct]').value)||0)/100)+' por persona':''}
     document.addEventListener('input',calc);document.addEventListener('change',calc);calc();
@@ -723,7 +726,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
 
   const marcarMandada = async (req, kk, c, d, por = 'a mano') => {
     const como = por === 'a mano' ? ' a mano' : ' por ' + por;
-    if (kk.precio_pp == null && (kk.items || []).length) { const t = totales(kk.items); kk = await one('update cotizaciones set costo_pp=$1, precio_pp=$2, margen=$3 where id=$4 returning *', [t.costo, t.precio, t.pct, kk.id]); }
+    if (kk.precio_pp == null && (kk.items || []).length) { const t = totales(kk.items, kk.pax || 1); kk = await one('update cotizaciones set costo_pp=$1, precio_pp=$2, margen=$3 where id=$4 returning *', [t.costo, t.precio, t.pct, kk.id]); }
     const k = kk;
     await q(`update cotizaciones set estado='reemplazada' where destino_id=$1 and estado='mandada' and id<>$2`, [k.destino_id, k.id]);
     await q(`update cotizaciones set estado='mandada', enviada_en=now(), mandada=current_date, mandada_por=$2 where id=$1`, [k.id, por]);
@@ -807,13 +810,16 @@ module.exports = function (app, { wrap, page, log, hace }) {
     const b = req.body, k = await one('select * from cotizaciones where id=$1', [req.params.id]); if (!k) return res.status(404).send('No existe');
     const items = [];
     const nums = Object.keys(b).map(x => (x.match(/^item_(\d+)$/) || [])[1]).filter(Boolean).map(Number).sort((x, y) => x - y);
-    for (const k of Object.keys(b)) if (Array.isArray(b[k]) && /^(item|detalle|proveedor|link|costo|margen|uso)_\d+$/.test(k)) b[k] = b[k][0];
+    for (const k of Object.keys(b)) if (Array.isArray(b[k]) && /^(item|detalle|proveedor|link|costo|margen|uso|por|regimen|vuelo|carry|valija)_\d+$/.test(k)) b[k] = b[k][0];
     for (const n of nums) {
-      const it = { item: String(b['item_' + n] || '').trim(), detalle: String(b['detalle_' + n] || '').trim(), proveedor: String(b['proveedor_' + n] || '').trim(), costo: Number(String(b['costo_' + n] || '').replace(',', '.')) || null, margen: Number(String(b['margen_' + n] || '').replace(',', '.')) || 0, uso: ['opcional', 'alternativa'].includes(b['uso_' + n]) ? b['uso_' + n] : 'incluido' };
+      const it = { item: String(b['item_' + n] || '').trim(), detalle: String(b['detalle_' + n] || '').trim(), proveedor: String(b['proveedor_' + n] || '').trim(), costo: Number(String(b['costo_' + n] || '').replace(',', '.')) || null, margen: Number(String(b['margen_' + n] || '').replace(',', '.')) || 0, uso: ['opcional', 'alt_hotel', 'interna'].includes(b['uso_' + n]) ? b['uso_' + n] : b['uso_' + n] === 'alternativa' ? 'interna' : 'incluido', por: b['por_' + n] === 'grupo' ? 'grupo' : 'persona' };
+      if (REGIMEN[b['regimen_' + n]]) it.regimen = b['regimen_' + n]; if (['directo', 'escala'].includes(b['vuelo_' + n])) it.vuelo = b['vuelo_' + n]; if (b['carry_' + n]) it.carry = true; if (b['valija_' + n]) it.valija = true;
       const link = String(b['link_' + n] || '').trim(); if (link) it.link = /^https?:\/\//i.test(link) ? link : 'https://' + link;
       if (it.item || it.costo) items.push(it);
     }
-    const t = totales(items);
+    const pax = Math.max(parseInt(b.pax) || k.pax || 1, 1);
+    const t = totales(items, pax);
+    await q('update cotizaciones set pax=$1 where id=$2', [pax, k.id]);
     await q(`update cotizaciones set items=$1, costo_pp=$2, precio_pp=$3, margen=$4, valida_hasta=$5, sena_pct=$6, no_incluye=$7, detalle=$8, moneda=$9, sale=$11, vuelve=$12 where id=$10`,
       [JSON.stringify(items), t.costo, t.precio, t.pct, n2(b.valida_hasta), n2(b.sena_pct) ?? 50, n2(b.no_incluye), items.filter(i => (i.uso || 'incluido') === 'incluido').map(i => i.item).join(' · '), b.moneda === 'ARS' ? 'ARS' : 'USD', k.id, /^\d{4}-\d{2}-\d{2}$/.test(b.sale || '') ? b.sale : null, /^\d{4}-\d{2}-\d{2}$/.test(b.vuelve || '') ? b.vuelve : null]);
     if (!k.token) await q('update cotizaciones set token=$1 where id=$2', [crypto.randomBytes(12).toString('hex'), k.id]);
@@ -1004,19 +1010,22 @@ module.exports.publica = function (app, { wrap }) {
     if (!k) return res.status(404).send('Esta propuesta no existe.');
     const items = (k.items || []).filter(i => i.item && (i.uso || 'incluido') === 'incluido');
     const opcionales = (k.items || []).filter(i => i.item && i.uso === 'opcional');
-    const pv = i => (Number(i.costo) || 0) * (1 + (Number(i.margen) || 0) / 100);
+    const otrosHoteles = (k.items || []).filter(i => i.item && i.uso === 'alt_hotel');
+    const pv = i => ppItem(i, k.pax || 1).p;
+    const linea = i => `<li><b>${esc(i.item)}</b>${i.detalle ? ' · ' + esc(i.detalle) : ''}${extrasItem(i) ? ` <span class=mut>(${esc(extrasItem(i))})</span>` : ''}`;
     const bases = await reglas.leer('bases');
     const $ = n => dinero(n, k.moneda);
-    const personas = String(k.cuantos || '').match(/\d+/g)?.reduce((a, x) => a + Number(x), 0) || 1;
+    const personas = k.pax || String(k.cuantos || '').match(/\d+/g)?.reduce((a, x) => a + Number(x), 0) || 1;
     res.send(`<!doctype html><html lang=es><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>${esc(k.destino || k.viaje)} · Paybe Turismo</title>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&family=Newsreader:wght@400;500&display=swap" rel="stylesheet">
 <style>body{margin:0;background:#FBF0EC;color:#1F3A4D;font:15px/1.5 Figtree,system-ui,sans-serif}.hoja{max-width:720px;margin:24px auto;background:#fff;padding:40px;border-radius:12px}h1{font:500 34px Newsreader,Georgia,serif;margin:8px 0}li{margin:6px 0}.precio{font-size:28px;font-weight:700}.mut{color:#5A6670;font-size:13px}button{font:inherit;font-weight:700;background:#D8626B;color:#fff;border:0;border-radius:10px;padding:10px 16px;cursor:pointer}@media print{body{background:#fff}.hoja{margin:0;border-radius:0}.np{display:none}}</style></head><body>
 <div class=hoja><img src="/logo.png" alt="Paybe Turismo" style="height:56px" onerror="this.outerHTML='<b style=color:#2B5C7A>paybe turismo</b>'">
 <h1>${esc(k.destino || k.viaje)}${k.nombre ? ' para ' + esc(String(k.nombre).replace(/^@/, '').split(' ')[0]) : ''}</h1>
 <p class=mut>${[k.fechas, k.dias ? k.dias + ' noches' : '', k.cuantos, k.salida ? 'saliendo desde ' + k.salida : ''].filter(Boolean).map(esc).join(' · ')}</p>
-<h3>Qué incluye</h3><ul>${items.map(i => `<li><b>${esc(i.item)}</b>${i.detalle ? ' · ' + esc(i.detalle) : ''}</li>`).join('')}</ul>
+<h3>Qué incluye</h3><ul>${items.map(i => linea(i) + '</li>').join('')}</ul>
 <p class=precio>${$(k.precio_pp)} <span class=mut>por persona</span></p>${personas > 1 ? `<p style="margin-top:-12px"><b>Total del viaje (${personas} personas): ${$(plata(k.precio_pp * personas))}</b></p>` : ''}
-${opcionales.length ? `<h3>Opcionales</h3><p class=mut style="margin-top:-8px">Se pueden sumar, no están en el precio.</p><ul>${opcionales.map(i => `<li><b>${esc(i.item)}</b>${i.detalle ? ' · ' + esc(i.detalle) : ''} · ${$(pv(i))} por persona</li>`).join('')}</ul>` : ''}
+${otrosHoteles.length ? `<h3>Otras opciones de alojamiento</h3><p class=mut style="margin-top:-8px">Si preferís alguno de estos, lo cambiamos por el que está incluido.</p><ul>${otrosHoteles.map(i => linea(i) + ` · el viaje queda en <b>${$(Number(k.precio_pp || 0) - items.filter(x => esHotel(x.item)).reduce((a, x) => a + pv(x), 0) + pv(i))}</b> por persona</li>`).join('')}</ul>` : ''}
+${opcionales.length ? `<h3>Opcionales</h3><p class=mut style="margin-top:-8px">Se pueden sumar, no están en el precio.</p><ul>${opcionales.map(i => linea(i) + ` · ${$(pv(i))} por persona</li>`).join('')}</ul>` : ''}
 <p><b>Para reservar:</b> una seña del ${k.sena_pct ?? 50}% = <b>${$(Math.round((k.precio_pp || 0) * (k.sena_pct ?? 50) / 100) * personas)}</b>${personas > 1 ? ` (${$(Math.round((k.precio_pp || 0) * (k.sena_pct ?? 50) / 100))} por persona)` : ''}. El resto, en las cuotas que quieras, hasta 30 días antes de salir.${k.valida_hasta ? ` Tarifa válida hasta el ${new Date(k.valida_hasta).toLocaleDateString('es-AR', { day: 'numeric', month: 'long', timeZone: 'UTC' })} o hasta agotar stock.` : ''}</p>
 ${k.no_incluye ? `<p class=mut>No incluye: ${esc(k.no_incluye)}.</p>` : ''}
 ${bases ? `<h3>Bases y condiciones</h3><p class=mut>${esc(bases)}</p>` : ''}

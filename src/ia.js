@@ -381,9 +381,9 @@ async function textoRepaso(c, k, M, viaje) {
   const ad = Number(c.adultos) || 0, me = Number(c.menores) || 0, n = ad + me;
   const personas = n ? [ad ? `${ad} adulto${ad > 1 ? 's' : ''}` : '', me ? `${me} menor${me > 1 ? 'es' : ''}` : ''].filter(Boolean).join(' y ') : (c.cuantos || '—');
   const its = (k.items || []).filter(i => i.item || i.detalle);
-  const linea = i => '• ' + [i.item, i.detalle].filter(Boolean).join(': ');
+  const linea = i => '• ' + [i.item, i.detalle].filter(Boolean).join(': ') + (require('./items').extrasItem(i) ? ` (${require('./items').extrasItem(i)})` : '');
   const inc = its.filter(i => (i.uso || 'incluido') === 'incluido'), opc = its.filter(i => i.uso === 'opcional');
-  const pv = i => (Number(i.costo) || 0) * (1 + (Number(i.margen) || 0) / 100);
+  const pv = i => require('./items').ppItem(i, k.pax || 1).p;
   const fechas = dd.fechas ? ' · ' + String(dd.fechas).replace(/^Flexible · /, '') : '';
   return reglas.completar(M.prop_confirma_si, { nombre: reglas.primerNombre(c.nombre), viaje: viaje || dd.nombre || k.viaje, precio: dinero(k.precio_pp, k.moneda),
     fechas: fechas + (dd.dias ? ` · ${dd.dias} noches` : ''), personas, total: n ? dinero(k.precio_pp * n, k.moneda) : '—',
