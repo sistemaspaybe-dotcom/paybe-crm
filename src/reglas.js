@@ -2,6 +2,7 @@
 // Los valores por defecto son la propuesta inicial (17/11) para validar con Sol.
 const { q, one } = require('./db');
 
+const ORDEN_TIPOS = ['Viaje a medida', 'Circuito', 'Salida grupal', 'Aéreo', 'Hotel', 'Traslado', 'Tren', 'Ferry', 'Excursión', 'Alquiler de auto', 'Asistencia al viajero', 'Visa'];
 const DEFAULTS = {
   preguntas: {
     'Viaje a medida': ['Fechas: si son fijas (cuáles) o flexibles (para cuándo más o menos) y cuántos días', 'Qué les gustaría hacer en el viaje (playa, cultura, aventura, gastronomía…)', 'Si nombra países: si tienen ciudades en mente o les proponemos un recorrido', 'Cuántos viajan (y si hay menores)', 'Presupuesto aproximado por persona', 'Desde dónde salen', 'Cómo les gustaría viajar: vuelo económico o business, y alojamiento (hotel 3, 4 o 5 estrellas, all inclusive o departamento)', 'Si es por algo especial: cumpleaños, luna de miel, aniversario, despedida de solteros (opcional)'],
@@ -11,6 +12,11 @@ const DEFAULTS = {
     'Alquiler de auto': ['Dónde lo retiran y dónde lo devuelven', 'Fechas y cuántos días', 'Qué tipo de auto (chico, mediano, SUV, manual o automático)', 'Edad del conductor'],
     'Asistencia al viajero': ['A qué destino viajan', 'Fechas y cuántos días', 'Cuántos viajan y sus edades', 'Si van a hacer deportes o actividades de aventura'],
     'Salida grupal': ['Qué salida les interesa', 'Cuántos son', 'Habitación doble, triple o single'],
+    'Circuito': ['Qué circuito o región les interesa', 'Fechas o para cuándo', 'Cuántos viajan', 'Desde dónde salen'],
+    'Traslado': ['Desde dónde y hasta dónde', 'Fecha y hora', 'Cuántos pasajeros y cuántas valijas'],
+    'Tren': ['Tramo (desde y hasta)', 'Fecha', 'Cuántos pasajeros', 'Qué clase prefieren'],
+    'Ferry': ['Tramo (desde y hasta)', 'Fecha', 'Cuántos pasajeros', 'Si llevan auto'],
+    'Excursión': ['Qué excursión o en qué lugar', 'Fecha', 'Cuántos van y sus edades'],
   },
   // destino, palabras para reconocerlo, aéreo USD, costo por día USD
   minimos: [
@@ -73,8 +79,10 @@ const primerNombre = n => String(n || '').replace(/^@/, '').split(' ')[0];
 
 async function leer(clave) {
   const r = await one('select valor from ajustes where clave=$1', ['reglas_' + clave]);
-  if (!r) return DEFAULTS[clave];
-  try { return JSON.parse(r.valor); } catch { return DEFAULTS[clave]; }
+  let v; try { v = r ? JSON.parse(r.valor) : DEFAULTS[clave]; } catch { v = DEFAULTS[clave]; }
+  // las preguntas por tipo: siempre están todos los tipos (los nuevos también), en el orden de Sol, con lo editado en Ajustes
+  if (clave === 'preguntas' && v && typeof v === 'object') { const o = {}; for (const t of [...ORDEN_TIPOS, ...Object.keys(v)]) if (!o[t] && (v[t] || DEFAULTS.preguntas[t])) o[t] = v[t] || DEFAULTS.preguntas[t]; return o; }
+  return v;
 }
 const guardar = (clave, valor) => q('insert into ajustes(clave,valor) values($1,$2) on conflict (clave) do update set valor=excluded.valor', ['reglas_' + clave, JSON.stringify(valor)]);
 const todas = async () => ({ preguntas: await leer('preguntas'), minimos: await leer('minimos'), cortes: await leer('cortes') });
@@ -197,7 +205,12 @@ function minimoUSD(d, { minimos, cortes }) {
 // Lo que Sol necesita para cotizar, por tipo de consulta (reunión del 18/11). Hasta que esté todo, el lead no pasa a "Para cotizar".
 // Ocasión especial y cuándo confirma son opcionales: personalizan la propuesta pero no frenan la cotización.
 const NECESARIOS = {
-  'Viaje a medida': ['destino', 'fechas', 'cuantos', 'presupuesto', 'salida', 'categoria'],
+  'Viaje a medida': ['destino', 'fechas', 'cuantos', 'salida', 'categoria'], // el presupuesto es opcional: muchas veces no lo saben
+  'Circuito': ['destino', 'fechas', 'cuantos', 'salida'],
+  'Traslado': ['destino', 'fechas', 'cuantos'],
+  'Tren': ['destino', 'fechas', 'cuantos'],
+  'Ferry': ['destino', 'fechas', 'cuantos'],
+  'Excursión': ['destino', 'fechas', 'cuantos'],
   'Salida grupal': ['destino', 'cuantos', 'salida'],
   'Aéreo': ['destino', 'fechas', 'cuantos', 'salida', 'categoria'],
   'Hotel': ['destino', 'fechas', 'cuantos', 'categoria'],
@@ -223,4 +236,4 @@ function faltanParaCotizar(c, destinos) {
     : vacio(c[k])).concat(c.servicio ? [] : ['tipo']);
 }
 
-module.exports = { diaMes, saldoHasta, serviciosDe, necesariosDe, NECESARIOS, NOMBRE_DATO, faltanParaCotizar, DEFAULTS, ETIQUETAS_MENSAJES, leer, guardar, todas, mensajes, migrar, completar, primerNombre, evaluar, minimoPara, minimoUSD, esArgentina };
+module.exports = { ORDEN_TIPOS, diaMes, saldoHasta, serviciosDe, necesariosDe, NECESARIOS, NOMBRE_DATO, faltanParaCotizar, DEFAULTS, ETIQUETAS_MENSAJES, leer, guardar, todas, mensajes, migrar, completar, primerNombre, evaluar, minimoPara, minimoUSD, esArgentina };

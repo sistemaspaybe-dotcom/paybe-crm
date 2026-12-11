@@ -89,7 +89,8 @@ const CIERRES = { cierre: 'No contestó las preguntas', cierre_propuesta: 'No co
 async function salirSolo(casoId, texto, tipo, que, aviso) {
   const canales = require('./canales');
   const activo = (await one(`select valor from ajustes where clave='auto_preguntas'`))?.valor !== 'no';
-  const k = activo ? await canales.canalDe(casoId, { auto: true }).catch(() => null) : null;
+  const sinBot = (await one('select sin_bot from casos where id=$1', [casoId]))?.sin_bot;
+  const k = activo && !sinBot ? await canales.canalDe(casoId, { auto: true }).catch(() => null) : null;
   if (k?.puede) {
     try {
       await canales.enviar(casoId, texto, { auto: true });
