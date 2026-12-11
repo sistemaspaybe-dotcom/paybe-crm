@@ -200,10 +200,11 @@ app.get('/nuevo', (req, res) => req.query.oficina ? page(req, res, 'Visita a la 
 <p><button class="p">Crear lead</button></p></form>`, '/leads') : page(req, res, 'Agregar lead', `<h1>Agregar lead</h1><form class="card" method=post action=/nuevo><div class="f">
 <div><label>Nombre</label><input name=nombre required></div><div><label>WhatsApp</label><input name=whatsapp></div><div><label>Mail</label><input name=mail></div>
 <div><label>De dónde vino</label><select name=origen>${['Instagram', 'WhatsApp', 'Mail', 'Recomendado', 'Oficina o teléfono', 'Cliente que vuelve'].map(o => `<option>${o}</option>`).join('')}</select></div>
-<div><label>Tipo de consulta</label><select name=servicio>${['', ...Object.keys(reglas.DEFAULTS.preguntas)].map(o => `<option>${o}</option>`).join('')}</select></div>
+<div><label>Tipo de consulta</label><select name=servicio>${['', ...reglas.ORDEN_TIPOS].map(o => `<option>${o}</option>`).join('')}</select></div>
 <div><label>Destino</label><input name=destino placeholder="Ej. Brasil"></div><div><label>Cuántos</label><input name=cuantos placeholder="Ej. 2"></div><div><label>Presupuesto</label><input name=presupuesto placeholder="Ej. USD 2.000 a 3.000"></div>
 <div><label>Fechas</label><select name=ftipo onchange="const f=this.value==='flexible';document.getElementById('lD').textContent=f?'Puede viajar desde el':'Sale';document.getElementById('lH').textContent=f?'hasta el':'Vuelve'"><option value=fijas>Fijas</option><option value=flexible>Flexibles (puede viajar entre dos fechas)</option></select></div>
-<div><label id=lD>Sale</label><input type=date name=desde></div><div><label id=lH>Vuelve</label><input type=date name=hasta></div><div><label>Días (de… a…)</label><span class=row style="gap:6px;flex-wrap:nowrap"><input name=dias inputmode=numeric placeholder="8" style="min-width:0"><span class=mut>a</span><input name=dias_max inputmode=numeric placeholder="10" style="min-width:0"></span></div></div>
+<div><label id=lD>Sale</label><input type=date name=desde></div><div><label id=lH>Vuelve</label><input type=date name=hasta></div><div><label>Noches (de… a…)</label><span class=row style="gap:6px;flex-wrap:nowrap"><input name=dias inputmode=numeric placeholder="8" style="min-width:0"><span class=mut>a</span><input name=dias_max inputmode=numeric placeholder="10" style="min-width:0"></span></div></div>
+<label style="display:flex;gap:8px;align-items:center;margin:10px 0 0;font-weight:500"><input type=checkbox name=confirmada value=1 style="width:auto"> Es una venta ya confirmada (de antes o por otro lado): el bot no le escribe y vas directo a cargar la cotización que aceptó</label>
 <p><button class="p">Crear lead</button></p></form>`));
 app.post('/nuevo', wrap(async (req, res) => {
   const b = req.body;
@@ -214,12 +215,18 @@ app.post('/nuevo', wrap(async (req, res) => {
     const iso = v => /^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : null, flex = b.ftipo === 'flexible';
     const desde = iso(b.desde), hasta = iso(b.hasta), dias = Number(b.dias) || (!flex && desde && hasta ? Math.round((new Date(hasta) - new Date(desde)) / 864e5) : null), dmax = Number(b.dias_max) || null;
     const dm = v => new Date(v + 'T12:00:00').toLocaleDateString('es-AR', { day: 'numeric', month: 'numeric' });
-    const fechas = desde && hasta ? (flex ? `Flexible · entre el ${dm(desde)} y el ${dm(hasta)}${dias && dmax > dias ? ` · ${dias} a ${dmax} días` : ''}` : `${dm(desde)} al ${dm(hasta)}`) : null;
+    const fechas = desde && hasta ? (flex ? `Flexible · entre el ${dm(desde)} y el ${dm(hasta)}${dias && dmax > dias ? ` · ${dias} a ${dmax} noches` : ''}` : `${dm(desde)} al ${dm(hasta)}`) : null;
     await q('insert into destinos(caso_id,nombre,ciudades,fechas_tipo,desde,hasta,dias,dias_max,fechas) values($1,$2,$3,$4,$5,$6,$7,$8,$9)', [c.id, b.destino, JSON.stringify(String(b.destino).split(/\s*\+\s*/).map(n => ({ nombre: n, dias: null }))), desde && hasta ? (flex ? 'flexible' : 'fijas') : null, desde, hasta, dias, dmax, fechas]);
     if (fechas) await q('update casos set fechas=$1 where id=$2', [fechas, c.id]);
   }
   if (b.origen === 'Oficina' && b.destino) await q('insert into destinos(caso_id,nombre) values($1,$2)', [c.id, b.destino]);
   if (EQUIPO.includes(b.atendio)) await q('update casos set responsable=$1 where id=$2', [b.atendio, c.id]);
+  if (b.confirmada) { // venta de antes: sin preguntas ni mensajes del bot; se carga la cotización y se pasa con "Ya la confirmó"
+    await q(`update casos set etapa='cotizando', preguntas_en=now(), resumen_ok=now(), sin_bot=true, responsable=coalesce(responsable,$2) where id=$1`, [c.id, req.session.quien]);
+    const d = await one('select id from destinos where caso_id=$1 order by id limit 1', [c.id]);
+    await log(c.id, req.session.quien, 'Venta ya confirmada: se carga la cotización que aceptó y se pasa directo a Oportunidad (el bot no le escribe).');
+    if (d) return res.redirect(`/destino/${d.id}/cotizar`);
+  }
   await log(c.id, req.session.quien, b.origen === 'Oficina' ? `Lead creado: visita a la oficina${EQUIPO.includes(b.atendio) ? ', la atendió ' + b.atendio : ''}.` : `Lead creado (${b.origen}).`);
   const notas = String(b.notas || '').trim();
   if (notas) { // notas de la reunión (Granola): quedan en la ficha, la IA completa los datos y arma el mensaje de WhatsApp
@@ -255,6 +262,7 @@ app.post('/reserva/:id/toggle', wrap(async (req, res) => {
 }));
 require('./src/viaje').rutas(app, { wrap, log });
 require('./src/rutas')(app, { wrap, page, log, hace });
+require('./src/grupos')(app, { wrap, page, log });
 // acciones de etapa
 app.post('/caso/:id/:accion', wrap(async (req, res, next) => {
   const a = ACCIONES[req.params.accion]; if (!a) return next();
@@ -301,14 +309,36 @@ app.get('/persona/:id', wrap(async (req, res) => {
   const cs = await q('select * from casos where persona_id=$1 order by creado desc', [p.id]);
   const docs = await q('select id, tipo, nombre, vence, creado from documentos where persona_id=$1 order by id', [p.id]);
   const viajes = await q('select c.id, c.destino, c.fase, c.etapa, t.nombre titular from caso_pasajeros cp join casos c on c.id=cp.caso_id join personas t on t.id=c.persona_id where cp.persona_id=$1 order by c.creado desc', [p.id]);
-  page(req, res, p.nombre, `<h1>${esc(p.nombre)}</h1>${p.instagram_user ? `<p><a target=_blank href="https://www.instagram.com/${encodeURIComponent(p.instagram_user)}/">Instagram: @${esc(p.instagram_user)}</a></p>` : ''}<div class="card"><form method=post action=/persona/${p.id} class="f"><div><label>Nombre</label><input name=nombre value="${esc(p.nombre)}"></div><div><label>WhatsApp</label><input name=whatsapp value="${esc(p.whatsapp)}"></div><div><label>Mail</label><input name=mail value="${esc(p.mail)}"></div>
-  <div><label>Fecha de nacimiento</label><input type=date name=nacimiento value="${p.nacimiento ? new Date(p.nacimiento).toISOString().slice(0, 10) : ''}"></div><div><label>N° de pasaporte o DNI</label><input name=documento value="${esc(p.documento)}"></div><div style="grid-column:1/-1"><label>Lo que sabemos (gustos, documentos, con quién viaja)</label><textarea name=notas rows=4>${esc(p.notas)}</textarea></div><div><button class="p">Guardar</button></div></form></div>
+  const PAX = require('./src/pax'), cabeza = p.familia_de ? await one('select id, nombre from personas where id=$1', [p.familia_de]) : null;
+  const fam = cabeza ? [] : await q('select * from personas where familia_de=$1 order by nombre', [p.id]);
+  page(req, res, p.nombre, `<h1>${esc(p.nombre)}</h1>${p.instagram_user ? `<p><a target=_blank href="https://www.instagram.com/${encodeURIComponent(p.instagram_user)}/">Instagram: @${esc(p.instagram_user)}</a></p>` : ''}${PAX.ESTILO}<div class="card"><h2>Datos para reservar</h2><p class=mut style="font-size:13px;margin:4px 0 0">Clic en un dato para copiarlo.</p><div class=pax-d>${PAX.campos(p) || '<span class=mut>Todavía sin datos: subí la foto del pasaporte y se cargan solos.</span>'}</div></div>
+  <div class="card"><h2>Ficha</h2><form method=post action=/persona/${p.id} class="f">${PAX.formFicha(p)}<div><label>WhatsApp</label><input name=whatsapp value="${esc(p.whatsapp)}"></div><div><label>Mail</label><input name=mail value="${esc(p.mail)}"></div>
+  <div style="grid-column:1/-1"><label>Lo que sabemos (gustos, con quién viaja)</label><textarea name=notas rows=3>${esc(p.notas)}</textarea></div><div><button class="p">Guardar</button></div></form></div>
+  <div class="card" id=familia><h2>👨‍👩‍👧 Familia</h2>${cabeza ? `<p>Es parte de la familia de <a href="/persona/${cabeza.id}"><b>${esc(cabeza.nombre)}</b></a>. <form method=post action=/persona/${p.id}/familia style="display:inline"><input type=hidden name=salir value=1><button style="padding:4px 10px;font-size:12px">Sacar de la familia</button></form></p>` : `<p class=mut style="font-size:13px">${esc(p.nombre)} es la cabeza de familia: los que sumes acá quedan en su ficha y se agregan juntos a cada viaje.</p>
+    ${fam.map(f => `<div style="border:1px solid #F0E6E1;border-radius:10px;padding:8px 12px;margin-top:8px"><div class=row style="justify-content:space-between"><a href="/persona/${f.id}"><b>${esc(f.nombre)}</b></a><form method=post action=/persona/${f.id}/familia><input type=hidden name=salir value=1><input type=hidden name=volver value=${p.id}><button style="padding:4px 10px;font-size:12px">Sacar</button></form></div><div class=pax-d>${PAX.campos(f)}</div></div>`).join('')}
+    <details style="margin-top:10px"><summary class=btn style="list-style:none;cursor:pointer;display:inline-block">+ Sumar a la familia</summary><form method=post action=/persona/${p.id}/familiar class=f style="margin-top:8px">${PAX.formFicha({})}<div><button class=p>Sumar</button></div></form></details>`}</div>
   <div class="card"><h2>Documentos</h2>${docs.length ? `<table>${docs.map(d => `<tr><td><a target=_blank rel=noopener href="/documento/${d.id}">📎 ${esc(d.tipo)}</a> <span class=mut>${esc(d.nombre)}</span></td><td class=mut>${d.vence ? 'vence ' + fechaDia(d.vence) : ''}</td><td class=mut>subido ${fecha(d.creado)}</td><td><form method=post action=/documento/${d.id}/borrar onsubmit="return confirm('¿Borrar este documento?')"><button style="padding:4px 10px;font-size:12px">Borrar</button></form></td></tr>`).join('')}</table>` : '<p class=mut>Todavía no tiene documentos.</p>'}
   <form method=post action=/persona/${p.id}/documento class=row style="gap:6px;margin-top:10px;flex-wrap:wrap"><select name=tipo style="width:auto">${['Pasaporte', 'DNI', 'Visa', 'Certificado de vacunas', 'Partida de nacimiento', 'Autorización de viaje (menores)', 'Otro'].map(t => `<option>${t}</option>`).join('')}</select>${app.locals.campoArchivo('')}<label style="margin:0;font-weight:400" class=mut>Vence <input type=date name=vence style="width:auto"></label><button onclick="if(!this.form.archivo_b64.value){alert('Elegí el archivo');return false}">Subir documento</button></form></div>
   ${viajes.length ? `<div class="card"><h2>Viajes como pasajero</h2><table>${viajes.map(c => `<tr><td><a href="/caso/${c.id}">${esc(c.destino || 'Viaje')}</a></td><td class=mut>${esc(c.titular)}</td><td>${esc(FASES[c.fase].etapas[c.etapa] || c.etapa)}</td></tr>`).join('')}</table></div>` : ''}
   <div class="card"><h2>Consultas</h2><table>${cs.map(c => `<tr><td><a href="/caso/${c.id}">${esc(c.destino || c.servicio || 'Consulta')}</a></td><td>${chipFase(c.fase)}${FASES[c.fase].nombre} · ${esc(FASES[c.fase].etapas[c.etapa])}</span></td><td class=mut>${fecha(c.creado)}</td></tr>`).join('')}</table></div>`, '/personas');
 }));
-app.post('/persona/:id', wrap(async (req, res) => { const b = req.body; await q('update personas set nombre=$1,whatsapp=$2,mail=$3,notas=$4,nacimiento=$5,documento=$6 where id=$7', [b.nombre, b.whatsapp, b.mail, b.notas, b.nacimiento || null, b.documento || null, req.params.id]); res.redirect('/persona/' + req.params.id); }));
+app.post('/persona/:id', wrap(async (req, res) => {
+  const b = req.body, f = require('./src/pax').leerFicha(b);
+  await q(`update personas set nombre=coalesce($1,nombre), whatsapp=$2, mail=$3, notas=$4, nacimiento=$5, documento=coalesce($6,documento), dni=$7, dni_vence=$8, pasaporte=$9, pasaporte_vence=$10, visa_numero=$11, visa_emision=$12, visa_vence=$13, cuit=$14, extra=$15 where id=$16`,
+    [f.nombre, b.whatsapp, b.mail, b.notas, f.nacimiento, f.pasaporte || f.dni, f.dni, f.dni_vence, f.pasaporte, f.pasaporte_vence, f.visa_numero, f.visa_emision, f.visa_vence, f.cuit, f.extra, req.params.id]);
+  res.redirect('/persona/' + req.params.id);
+}));
+// familia: alguien nuevo en la familia de esta persona (la cabeza), o sacarlo
+app.post('/persona/:id/familiar', wrap(async (req, res) => {
+  const f = require('./src/pax').leerFicha(req.body); if (!f.nombre) return res.redirect('/persona/' + req.params.id + '#familia');
+  await q(`insert into personas(nombre, origen, nacimiento, documento, dni, dni_vence, pasaporte, pasaporte_vence, visa_numero, visa_emision, visa_vence, cuit, extra, familia_de) values($1,'Pasajero',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+    [f.nombre, f.nacimiento, f.pasaporte || f.dni, f.dni, f.dni_vence, f.pasaporte, f.pasaporte_vence, f.visa_numero, f.visa_emision, f.visa_vence, f.cuit, f.extra, req.params.id]);
+  res.redirect('/persona/' + req.params.id + '#familia');
+}));
+app.post('/persona/:id/familia', wrap(async (req, res) => {
+  if (req.body.salir) await q('update personas set familia_de=null where id=$1', [req.params.id]);
+  res.redirect('/persona/' + (Number(req.body.volver) || req.params.id) + '#familia');
+}));
 
 // ---- cotizaciones ----
 app.get('/cotizaciones', wrap(async (req, res) => {

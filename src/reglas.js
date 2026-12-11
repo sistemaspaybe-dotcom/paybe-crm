@@ -2,6 +2,7 @@
 // Los valores por defecto son la propuesta inicial (17/11) para validar con Sol.
 const { q, one } = require('./db');
 
+const ORDEN_TIPOS = ['Viaje a medida', 'Circuito', 'Salida grupal', 'Aéreo', 'Hotel', 'Traslado', 'Tren', 'Ferry', 'Excursión', 'Alquiler de auto', 'Asistencia al viajero', 'Visa'];
 const DEFAULTS = {
   preguntas: {
     'Viaje a medida': ['Fechas: si son fijas (cuáles) o flexibles (para cuándo más o menos) y cuántos días', 'Qué les gustaría hacer en el viaje (playa, cultura, aventura, gastronomía…)', 'Si nombra países: si tienen ciudades en mente o les proponemos un recorrido', 'Cuántos viajan (y si hay menores)', 'Presupuesto aproximado por persona', 'Desde dónde salen', 'Cómo les gustaría viajar: vuelo económico o business, y alojamiento (hotel 3, 4 o 5 estrellas, all inclusive o departamento)', 'Si es por algo especial: cumpleaños, luna de miel, aniversario, despedida de solteros (opcional)'],
@@ -11,6 +12,11 @@ const DEFAULTS = {
     'Alquiler de auto': ['Dónde lo retiran y dónde lo devuelven', 'Fechas y cuántos días', 'Qué tipo de auto (chico, mediano, SUV, manual o automático)', 'Edad del conductor'],
     'Asistencia al viajero': ['A qué destino viajan', 'Fechas y cuántos días', 'Cuántos viajan y sus edades', 'Si van a hacer deportes o actividades de aventura'],
     'Salida grupal': ['Qué salida les interesa', 'Cuántos son', 'Habitación doble, triple o single'],
+    'Circuito': ['Qué circuito o región les interesa', 'Fechas o para cuándo', 'Cuántos viajan', 'Desde dónde salen'],
+    'Traslado': ['Desde dónde y hasta dónde', 'Fecha y hora', 'Cuántos pasajeros y cuántas valijas'],
+    'Tren': ['Tramo (desde y hasta)', 'Fecha', 'Cuántos pasajeros', 'Qué clase prefieren'],
+    'Ferry': ['Tramo (desde y hasta)', 'Fecha', 'Cuántos pasajeros', 'Si llevan auto'],
+    'Excursión': ['Qué excursión o en qué lugar', 'Fecha', 'Cuántos van y sus edades'],
   },
   // destino, palabras para reconocerlo, aéreo USD, costo por día USD
   minimos: [
@@ -37,7 +43,7 @@ const DEFAULTS = {
     saldo_30: '¡Hola {nombre}! Te recordamos que el saldo de {destino} se completa hasta {saldo_hasta}: queda una semana. ¿Lo coordinamos así dejamos todas las reservas confirmadas?',
     saludo: '¡Hola! Gracias por escribirnos 😊 Contanos en qué te podemos ayudar y te armamos la cotización. En Paybe hacemos:\n• Viajes a medida\n• Salidas grupales\n• Aéreos\n• Hoteles\n• Visas\n• Alquiler de autos\n• Asistencia al viajero\n\n¿Qué viaje estás pensando?',
     presupuesto_bajo: '¡Hola {nombre}! Gracias por escribirnos 😊 En Paybe cuidamos mucho la calidad de cada viaje (hoteles, traslados, asistencia y que todo salga bien), y para {destino} en esas fechas eso arranca en {minimo} por persona. Te proponemos tres caminos: sumar un poco al presupuesto, hacerlo con menos días, o pensar otro destino que con lo que tenés en mente te dé un viajazo. ¿Cuál te cierra más?',
-    pedir_docs: '¡Genial, {nombre}! Ya estamos con las reservas de {destino} ✈️ Para dejar todo listo necesitamos de cada pasajero:\n• Nombre y apellido tal como figuran en el pasaporte\n• Fecha de nacimiento\n• Foto del pasaporte (vigente al menos 6 meses después de la vuelta) o del DNI si viajan por la región\n• Si viajan menores: partida de nacimiento y autorización de viaje si no viajan con ambos padres{telefono}{visa}\nMandanos todo por acá cuando lo tengas. ¡Gracias!',
+    pedir_docs: '¡Genial, {nombre}! Ya estamos con las reservas de {destino} ✈️ Para dejar todo listo, mandanos por acá una foto del pasaporte de cada pasajero (vigente al menos 6 meses después de la vuelta), bien nítida y sin reflejos. Con eso cargamos todos los datos.{telefono}{visa}\nSi viajan menores, sumá la partida de nacimiento y, si no viajan con ambos padres, la autorización de viaje. ¡Gracias!',
     confirmar: '¡Perfecto, {nombre}, gracias! Entonces te armamos {cuantas}:\n{detalle}\n\n¿Está bien así? ¿Querés sumar algo más, alguna ciudad o algo que no quieras dejar de hacer? 😊',
     prop_confirma_si: '¡Genial, {nombre}! 🙌 Te repaso todo antes de confirmar:\n\n✈️ {viaje}{fechas}\n👥 {personas}\n💵 {precio} por persona · {total} en total\n\n✅ Incluye:\n{incluye}{opcionales}{no_incluye}\n\n¿Confirmamos así?',
     prop_cual: '¡Genial, {nombre}! 🙌 ¿Con cuál avanzamos?\n{opciones}',
@@ -73,8 +79,10 @@ const primerNombre = n => String(n || '').replace(/^@/, '').split(' ')[0];
 
 async function leer(clave) {
   const r = await one('select valor from ajustes where clave=$1', ['reglas_' + clave]);
-  if (!r) return DEFAULTS[clave];
-  try { return JSON.parse(r.valor); } catch { return DEFAULTS[clave]; }
+  let v; try { v = r ? JSON.parse(r.valor) : DEFAULTS[clave]; } catch { v = DEFAULTS[clave]; }
+  // las preguntas por tipo: siempre están todos los tipos (los nuevos también), en el orden de Sol, con lo editado en Ajustes
+  if (clave === 'preguntas' && v && typeof v === 'object') { const o = {}; for (const t of [...ORDEN_TIPOS, ...Object.keys(v)]) if (!o[t] && (v[t] || DEFAULTS.preguntas[t])) o[t] = v[t] || DEFAULTS.preguntas[t]; return o; }
+  return v;
 }
 const guardar = (clave, valor) => q('insert into ajustes(clave,valor) values($1,$2) on conflict (clave) do update set valor=excluded.valor', ['reglas_' + clave, JSON.stringify(valor)]);
 const todas = async () => ({ preguntas: await leer('preguntas'), minimos: await leer('minimos'), cortes: await leer('cortes') });
@@ -113,6 +121,12 @@ async function migrar() {
     for (const [k, v] of Object.entries(viejos)) if (m[k] === v) { delete m[k]; cambio = true; }
     if (cambio) await guardar('mensajes', m);
     await q("insert into ajustes(clave,valor) values('migracion_cuentas_0212','1') on conflict do nothing");
+  }
+  // 11/12 (feedback de Sol): para los documentos solo se pide la foto del pasaporte (los datos los lee la IA)
+  if (!await one("select 1 from ajustes where clave='migracion_docs_1112'")) {
+    const g = await one("select valor from ajustes where clave='reglas_mensajes'");
+    if (g) { const m = JSON.parse(g.valor); if (m.pedir_docs && /Nombre y apellido tal como/.test(m.pedir_docs)) { delete m.pedir_docs; await guardar('mensajes', m); } }
+    await q("insert into ajustes(clave,valor) values('migracion_docs_1112','1') on conflict do nothing");
   }
   if (!await one("select 1 from ajustes where clave='migracion_mensajes_2711'")) {
     const m = { ...(await leer('mensajes')) }; let cambio = false;
@@ -197,7 +211,12 @@ function minimoUSD(d, { minimos, cortes }) {
 // Lo que Sol necesita para cotizar, por tipo de consulta (reunión del 18/11). Hasta que esté todo, el lead no pasa a "Para cotizar".
 // Ocasión especial y cuándo confirma son opcionales: personalizan la propuesta pero no frenan la cotización.
 const NECESARIOS = {
-  'Viaje a medida': ['destino', 'fechas', 'cuantos', 'presupuesto', 'salida', 'categoria'],
+  'Viaje a medida': ['destino', 'fechas', 'cuantos', 'salida', 'categoria'], // el presupuesto es opcional: muchas veces no lo saben
+  'Circuito': ['destino', 'fechas', 'cuantos', 'salida'],
+  'Traslado': ['destino', 'fechas', 'cuantos'],
+  'Tren': ['destino', 'fechas', 'cuantos'],
+  'Ferry': ['destino', 'fechas', 'cuantos'],
+  'Excursión': ['destino', 'fechas', 'cuantos'],
   'Salida grupal': ['destino', 'cuantos', 'salida'],
   'Aéreo': ['destino', 'fechas', 'cuantos', 'salida', 'categoria'],
   'Hotel': ['destino', 'fechas', 'cuantos', 'categoria'],
@@ -223,4 +242,4 @@ function faltanParaCotizar(c, destinos) {
     : vacio(c[k])).concat(c.servicio ? [] : ['tipo']);
 }
 
-module.exports = { diaMes, saldoHasta, serviciosDe, necesariosDe, NECESARIOS, NOMBRE_DATO, faltanParaCotizar, DEFAULTS, ETIQUETAS_MENSAJES, leer, guardar, todas, mensajes, migrar, completar, primerNombre, evaluar, minimoPara, minimoUSD, esArgentina };
+module.exports = { ORDEN_TIPOS, diaMes, saldoHasta, serviciosDe, necesariosDe, NECESARIOS, NOMBRE_DATO, faltanParaCotizar, DEFAULTS, ETIQUETAS_MENSAJES, leer, guardar, todas, mensajes, migrar, completar, primerNombre, evaluar, minimoPara, minimoUSD, esArgentina };
