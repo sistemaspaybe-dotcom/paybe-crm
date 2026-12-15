@@ -202,8 +202,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
       const s = SEM[d.semaforo]; const ks = cotsDe(d.id); const abierta = ks.find(k => k.estado === 'borrador');
       const cerrado = ['eligio', 'no_eligio', 'descartado'].includes(d.estado);
       const ultima = [...ks].reverse().find(k => k.estado !== 'borrador');
-      const boton = c.fase !== 'lead' || cerrado ? '' : abierta ? `<span class=mut style="align-self:center">Para agregar otra versión, terminá o mandá la versión ${abierta.version}.</span>`
-        : ultima ? `<a class="btn p" href="/destino/${d.id}/cotizar?base=${ultima.id}">+ Agregar versión ${ks.length + 1}</a>`
+      const boton = c.fase !== 'lead' || cerrado ? '' : ks.length ? ''
         : d.estado === 'cotizado' ? '' : `<a class="btn ${d.semaforo === 'rojo' ? '' : 'p'}" href="/destino/${d.id}/cotizar">${{ verde: 'Cotizar', amarillo: 'Cotizar versión ajustada', rojo: 'Cotizar igual' }[d.semaforo] || 'Cotizar'}</a>`;
       return `<div class="card" style="${d.estado === 'eligio' ? 'border:2px solid var(--verde)' : ''}${cerrado && d.estado !== 'eligio' ? ';opacity:.7' : ''}">
         <div class="row" style="justify-content:space-between"><h2>${esc(d.nombre)}</h2><span class="chip ${d.estado === 'eligio' ? 've' : ''}">${esc(ESTADOS_DESTINO[d.estado] || d.estado)}</span></div>
@@ -214,7 +213,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
             const viejo = ['reemplazada', 'no_eligio'].includes(k.estado);
             return `<div class="row" style="justify-content:space-between;padding:12px 14px;border:2px solid ${k.estado === 'borrador' ? '#F2D79B' : '#F0E6E1'};border-radius:12px;margin-top:8px;background:#fff${viejo ? ';opacity:.6' : ''}">
             <span class=row style="gap:12px"><span style="font-size:18px;font-weight:800;color:var(--azul)">Versión ${k.version}</span><span class=chip style="background:${ESTV[1]};color:${ESTV[2]}">${ESTV[0]}</span><span><b>${dinero(k.precio_pp ?? (totales(k.items || []).precio || null), k.moneda)}</b> <span class=mut>por persona${k.valida_hasta ? ' · válida hasta ' + fecha(k.valida_hasta) : ''}${k.mandada ? ' · mandada el ' + fecha(k.mandada) + (k.mandada_por ? (k.mandada_por === 'a mano' ? ' a mano' : ' por ' + esc(k.mandada_por)) : '') : ''}</span></span></span>
-            <span class=row style="gap:6px"><a class=btn href="/cotizacion/${k.id}/${k.itin ? 'ver' : 'propuesta'}">👁 Ver</a>${k.estado === 'borrador' ? `<a class="btn p" href="/destino/${d.id}/cotizar">✎ Editar</a>` : ''}</span></div>`; }).join('')}</div>` : ''}
+            <span class=row style="gap:6px"><a class=btn href="/cotizacion/${k.id}/${k.itin ? 'ver' : 'propuesta'}">👁 Ver</a>${k.estado === 'borrador' ? `<a class="btn p" href="/destino/${d.id}/cotizar">✎ Editar</a>` : ''}${k === ks[ks.length - 1] && c.fase === 'lead' && !cerrado ? `<form method=post action=/cotizacion/${k.id}/nueva-version style="margin:0"><button title="Copia esta versión con todo lo que cargó Sol (precios incluidos) para ajustarla y mandarla como versión ${ks.length + 1}">🔁 Recotizar → versión ${ks.length + 1}</button></form>` : ''}</span></div>`; }).join('')}</div>` : ''}
         ${d.semaforo === 'rojo' && !cerrado && c.fase === 'lead' ? `<form method=post action=/destino/${d.id}/respuesta-estandar style="margin-top:8px"><button class="p">Armar la respuesta estándar</button> <span class=mut>Explica que cuidamos la calidad y propone más presupuesto, menos días u otro destino.</span></form>` : ''}
         <div class="row" style="margin-top:10px">${boton}${!cerrado && c.fase === 'lead' ? `<form method=post action=/destino/${d.id}/descartar><button>No le interesa</button></form>` : ''}
         <details style="flex-basis:100%"><summary class=mut style="cursor:pointer">Editar datos de este destino</summary><form method=post action=/destino/${d.id} class="f" style="margin-top:8px">
@@ -538,6 +537,7 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
     const e = req.body.estado;
     if (['semaforo', 'cotizando', 'cotizado', 'recotizar'].includes(e) && e !== d.estado) {
       await q('update destinos set estado=$1 where id=$2', [e, d.id]);
+      if (['cotizado', 'recotizar'].includes(e)) await q(`update cotizaciones set estado='mandada', mandada=coalesce(mandada, now()), mandada_por=coalesce(mandada_por, 'a mano') where destino_id=$1 and estado='borrador' and precio_pp is not null`, [d.id]);
       await log(d.caso_id, req.session.quien, `${d.nombre}: pasa a ${ESTADOS_DESTINO[e]}.`);
       await sincronizarLead(d.caso_id, req.session.quien);
     }
@@ -671,6 +671,7 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
       if (orden.indexOf(e) >= orden.indexOf('para_cotizar') && reglas.faltanParaCotizar(c, ds).length) return res.redirect(`/caso/${c.id}?falta=1#datos`);
     }
     await q('update casos set etapa=$1, actualizado=now() where id=$2', [e, c.id]);
+    if (c.fase === 'lead' && ['esperando', 'recotizar'].includes(e)) await q(`update cotizaciones set estado='mandada', mandada=coalesce(mandada, now()), mandada_por=coalesce(mandada_por, 'a mano') where caso_id=$1 and estado='borrador' and precio_pp is not null`, [c.id]);
     if (e !== 'para_cotizar') await q(`update avisos set hecho=true where caso_id=$1 and texto='Está para cotizar'`, [c.id]);
     await log(c.id, req.session.quien, `Lo pasó a mano de ${etapas[c.etapa] || c.etapa} a ${etapas[e]}.`);
     if (c.fase === 'lead' && e === 'para_cotizar') await ia.ponerSemaforo(c.id).catch(() => {});
@@ -821,6 +822,20 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
     if (kk.valida_hasta) await q(`insert into avisos(caso_id,para,texto) values($1,$2::date - 1,$3)`, [c.id, kk.valida_hasta, `Mañana vence la tarifa de ${d?.nombre}`]);
   };
   const textoPropuesta = (c, d, link, k, M) => reglas.completar(M.propuesta, { nombre: reglas.primerNombre(c.nombre), destino: d?.nombre || 'tu viaje', vence: k?.valida_hasta ? reglas.diaMes(k.valida_hasta) : 'la fecha que figura en la propuesta', link });
+
+  // recotizar: copia la versión (con precios) como una versión nueva en armado
+  app.post('/cotizacion/:id/nueva-version', wrap(async (req, res) => {
+    const k = await one('select * from cotizaciones where id=$1', [req.params.id]); if (!k || !k.destino_id) return res.status(404).send('No existe');
+    const ver = (await one('select coalesce(max(version),0)+1 v from cotizaciones where destino_id=$1', [k.destino_id])).v;
+    await q(`update cotizaciones set estado='reemplazada' where destino_id=$1 and estado='borrador'`, [k.destino_id]);
+    await q(`insert into cotizaciones(caso_id,destino_id,viaje,viaja,cuantos,version,estado,items,sena_pct,no_incluye,base_id,inicio,quien,valida_hasta,moneda,precio_pp,costo_pp,sale,vuelve,pax,itin,detalle,margen)
+      select caso_id,destino_id,viaje,viaja,cuantos,$2,'borrador',items,sena_pct,no_incluye,id,now(),$3,current_date + 3,moneda,precio_pp,costo_pp,sale,vuelve,pax,itin,detalle,margen from cotizaciones where id=$1`, [k.id, ver, req.session.quien]);
+    await q(`update destinos set estado='cotizando' where id=$1`, [k.destino_id]);
+    const c = await one('select * from casos where id=$1', [k.caso_id]);
+    if (c?.fase === 'lead') await q(`update casos set etapa='cotizando', cotizando_por=$1, cotizando_desde=now(), actualizado=now() where id=$2`, [req.session.quien, c.id]);
+    await log(k.caso_id, req.session.quien, `Recotiza ${k.viaje || ''}: versión ${ver} a partir de la v${k.version}.`);
+    res.redirect(`/destino/${k.destino_id}/cotizar`);
+  }));
 
   // el cotizador armado por Sol, en modo lectura (con todas las opciones), con acceso a la propuesta / PDF
   app.get('/cotizacion/:id/ver', wrap(async (req, res) => {
