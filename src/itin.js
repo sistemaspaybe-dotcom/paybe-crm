@@ -112,6 +112,7 @@ function leer(b) {
     return { dia, ...(hasta && hasta > dia ? { hasta } : {}), lugar: String(b['ln_lugar_' + id] || '').trim(), tipo, ...(tramo ? { tramo } : {}), proveedor: String(b['ln_prov_' + id] || '').trim() || null, nombre: String(b['ln_nombre_' + id] || '').trim() || null,
       costo: num(b['ln_costo_' + id]), ...(String(b['ln_m_' + id] ?? '').trim() !== '' ? { margen: numM(b['ln_m_' + id]) } : {}), por: b['ln_por_' + id] === 'persona' ? 'persona' : 'grupo', ...(link ? { link: /^https?:\/\//i.test(link) ? link : 'https://' + link } : {}), ...(b['ln_el_' + id] ? { elegido: true } : {}) };
   }).filter(l => l.adic || l.lugar || l.proveedor || l.nombre || l.costo).sort((a, b2) => a.dia - b2.dia);
+  const vistos = new Set(); for (const l of lineas) if (l.elegido) { const k = grupoDe(l); if (vistos.has(k)) delete l.elegido; else vistos.add(k); } // una sola ✓ por grupo
   return { v: 4, lineas, m_aereo: 5, m_terr: 20, extras: String(b.extras || '').trim(),
     eleccion: { aereo: CLASES[b.el_aereo] ? b.el_aereo : b.el_aereo === 'none' ? 'none' : null, est: ESTRELLAS[b.el_est] || b.el_est === 'sin' ? b.el_est : null } };
 }
@@ -217,6 +218,9 @@ function script(sale, noches) {
     revision.style.display=msj.length?'':'none';revision.innerHTML='⚠️ '+msj.join(' · ');
     fechasPlan.textContent=s&&max?'Día 1 = '+fL(s)+' · día '+max+' = '+fL(sumar(s,max-1)):(max?'Cargá la fecha de salida (abajo) para ver la fecha de cada día':'')}
   // si cambia la venta de una fila, se ajusta su margen
+  // ✓: una sola por grupo (mismo día, lugar y tipo): al marcar una se desmarcan las otras
+  const clave=tr=>tr.classList.contains('ad')?'adic|'+tr.querySelector('.nom').value.toLowerCase()+'|'+tr.querySelector('.cat').value:tr.querySelector('.dia').value+'|'+tr.querySelector('.lugar').value.trim().toLowerCase()+'|'+tr.querySelector('.tipo').value;
+  document.addEventListener('change',e=>{if(!e.target.classList.contains('el')||!e.target.checked)return;const tr=e.target.closest('tr'),k=clave(tr);document.querySelectorAll('tr.ln').forEach(t=>{if(t!==tr&&clave(t)===k)t.querySelector('.el').checked=false});calc()});
   document.addEventListener('input',e=>{if(e.target.classList.contains('vta')){const tr=e.target.closest('tr'),c=num(tr.querySelector('.costo').value),v=num(e.target.value);if(c&&v)tr.querySelector('.mg').value=Math.round((v/c-1)*1000)/10}calc()});document.addEventListener('change',calc);calc();
   </script>`;
 }
