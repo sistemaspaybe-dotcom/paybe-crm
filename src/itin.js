@@ -8,6 +8,11 @@ const { esc } = require('./views');
 const CLASES = { tur: 'Turista', pre: 'Premium economy', bus: 'Business' };
 const ESTRELLAS = { 3: 'Alojamiento 3★', 4: 'Alojamiento 4★', 5: 'Alojamiento 5★' };
 const TIPOS = ['Aéreo turista', 'Aéreo premium economy', 'Aéreo business', 'Hotel 3★', 'Hotel 4★', 'Hotel 5★', 'Traslado', 'Tren', 'Ferry', 'Bus', 'Excursión', 'Auto', 'Asistencia', 'Otro'];
+// en la planilla: Categoría (aéreo, hotel, tren…) y Detalle (ida y vuelta / ida / vuelta y la clase; 3★, 4★, 5★)
+const CATS = ['Aéreo', 'Hotel', 'Traslado', 'Tren', 'Ferry', 'Bus', 'Excursión', 'Auto', 'Asistencia', 'Otro'];
+const TRAMOS = ['Ida y vuelta', 'Ida', 'Vuelta', 'Interno'];
+const CLASE_TIPO = { tur: 'Aéreo turista', pre: 'Aéreo premium economy', bus: 'Aéreo business' };
+const catDe = t => /^Aéreo/.test(t || '') ? 'Aéreo' : /^Hotel/.test(t || '') ? 'Hotel' : (CATS.includes(t) ? t : 'Otro');
 const claseDe = t => ({ 'Aéreo turista': 'tur', 'Aéreo premium economy': 'pre', 'Aéreo business': 'bus' })[t] || null;
 const estDe = t => (String(t || '').match(/^Hotel ([345])★$/) || [])[1] || null;
 const num = v => { const n = Number(String(v ?? '').replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) && n > 0 ? n : null; };
@@ -31,9 +36,13 @@ function normalizar(it) {
 }
 // planilla inicial: el aéreo y un hotel de cada categoría por ciudad, con sus días
 function inicial(d, ciudades) {
-  const cs = (ciudades || []).filter(x => x.nombre), L = [];
-  const lista = cs.length ? cs : [{ nombre: d.nombre, dias: d.dias }];
-  L.push({ dia: 1, lugar: `${d.salida || 'Buenos Aires'} – ${lista[0].nombre}`, tipo: 'Aéreo turista', por: 'persona' });
+  const partir = n => String(n || '').split(/\s*(?:[.,;+\/]|\s(?:y|e)\s)\s*/i).map(x => x.trim()).filter(Boolean).map(x => x[0].toUpperCase() + x.slice(1));
+  const cs0 = (ciudades || []).filter(x => x.nombre);
+  // "italia y bcn" son dos lugares: cada uno con sus hoteles
+  const cs = cs0.flatMap(c => { const ps = partir(c.nombre); return ps.length > 1 ? ps.map(n => ({ nombre: n, dias: null })) : [{ ...c, nombre: ps[0] || c.nombre }]; }), L = [];
+  const lista = cs.length ? cs : partir(d.nombre).map(n => ({ nombre: n, dias: null }));
+  if (lista.length === 1 && !lista[0].dias) lista[0].dias = d.dias;
+  L.push({ dia: 1, lugar: `${d.salida || 'Buenos Aires'} – ${lista[0].nombre}`, tipo: 'Aéreo turista', tramo: 'Ida y vuelta', por: 'persona' });
   let dia = 1;
   for (const c of lista) { const n = Number(c.dias) || (lista.length === 1 ? Number(d.dias) || null : null);
     for (const s of ['3', '4', '5']) L.push({ dia, ...(n ? { hasta: dia + n - 1 } : {}), lugar: c.nombre, tipo: `Hotel ${s}★`, por: 'grupo' });
@@ -83,7 +92,7 @@ const diasTxt = l => l.hasta && l.hasta > l.dia ? `días ${l.dia} a ${l.hasta}` 
 // lo que queda como ítems de la cotización (Lo que confirmó, Reservando, check-ins), en el orden en que se reserva
 function items(it0, pax) {
   const it = normalizar(it0), { el } = totales(it, pax), u = usadas(it);
-  const de = (l, item, m) => ({ item, detalle: [l.lugar, l.nombre, l.proveedor ? `(${l.proveedor})` : '', diasTxt(l)].filter(Boolean).join(' · '), proveedor: l.proveedor || '', costo: num(l.costo), margen: numM(m), por: l.por === 'persona' ? 'persona' : 'grupo', uso: 'incluido', ...(l.link ? { link: l.link } : {}), dia: l.dia, ...(l.hasta ? { hasta: l.hasta } : {}) });
+  const de = (l, item, m) => ({ item, detalle: [l.lugar, l.tramo, l.nombre, l.proveedor ? `(${l.proveedor})` : '', diasTxt(l)].filter(Boolean).join(' · '), proveedor: l.proveedor || '', costo: num(l.costo), margen: numM(m), por: l.por === 'persona' ? 'persona' : 'grupo', uso: 'incluido', ...(l.link ? { link: l.link } : {}), dia: l.dia, ...(l.hasta ? { hasta: l.hasta } : {}) });
   const out = [];
   if (el.aereo) out.push(...u.filter(l => claseDe(l.tipo) === el.aereo).map(l => de(l, 'Aéreo', it.m_aereo)));
   if (el.est && el.est !== 'sin') out.push(...u.filter(l => estDe(l.tipo) === el.est).map(l => de(l, 'Hotel', it.m_terr)));
@@ -97,9 +106,11 @@ function leer(b) {
   const arr = v => [].concat(v ?? []);
   const lineas = arr(b.ln_id).map(id => {
     const dia = Math.max(parseInt(b['ln_dia_' + id]) || 1, 1), hasta = parseInt(b['ln_hasta_' + id]) || null;
-    const tipo = TIPOS.includes(b['ln_tipo_' + id]) ? b['ln_tipo_' + id] : 'Otro';
+    const cat = CATS.includes(b['ln_cat_' + id]) ? b['ln_cat_' + id] : 'Otro', det = String(b['ln_det_' + id] || '');
+    const tipo = cat === 'Aéreo' ? CLASE_TIPO[b['ln_clase_' + id]] || 'Aéreo turista' : cat === 'Hotel' ? (/^[345]★$/.test(det) ? 'Hotel ' + det : 'Hotel 4★') : cat;
+    const tramo = cat === 'Aéreo' && TRAMOS.includes(det) ? det : null;
     const link = String(b['ln_link_' + id] || '').trim();
-    return { dia, ...(hasta && hasta > dia ? { hasta } : {}), lugar: String(b['ln_lugar_' + id] || '').trim(), tipo, proveedor: String(b['ln_prov_' + id] || '').trim() || null, nombre: String(b['ln_nombre_' + id] || '').trim() || null,
+    return { dia, ...(hasta && hasta > dia ? { hasta } : {}), lugar: String(b['ln_lugar_' + id] || '').trim(), tipo, ...(tramo ? { tramo } : {}), proveedor: String(b['ln_prov_' + id] || '').trim() || null, nombre: String(b['ln_nombre_' + id] || '').trim() || null,
       costo: num(b['ln_costo_' + id]), por: b['ln_por_' + id] === 'persona' ? 'persona' : 'grupo', ...(link ? { link: /^https?:\/\//i.test(link) ? link : 'https://' + link } : {}), ...(b['ln_el_' + id] ? { elegido: true } : {}) };
   }).filter(l => l.lugar || l.proveedor || l.nombre || l.costo).sort((a, b2) => a.dia - b2.dia);
   return { lineas, m_aereo: numM(b.m_aereo), m_terr: numM(b.m_terr), extras: String(b.extras || '').trim(),
@@ -111,8 +122,9 @@ function editor(it0, { pax, mon }) {
   const it = normalizar(it0), el = it.eleccion || {};
   const fila = (l, i) => `<tr class=ln data-id=${i}><td><input type=hidden name=ln_id value=${i}><input name=ln_dia_${i} value="${l.dia || ''}" class=dia inputmode=numeric></td>
     <td><input name=ln_hasta_${i} value="${l.hasta || ''}" class=hasta inputmode=numeric placeholder="—" title="Hasta qué día (el hotel se carga una vez para todas las noches)"></td>
+    <td><select name=ln_cat_${i} class=cat onchange="detalle(this)">${CATS.map(t => `<option${catDe(l.tipo) === t ? ' selected' : ''}>${t}</option>`).join('')}</select><input type=hidden class=tipo value="${esc(l.tipo || '')}"></td>
+    <td class=detc><select name=ln_det_${i} class=det data-v="${esc(catDe(l.tipo) === 'Hotel' ? (estDe(l.tipo) || '4') + '★' : l.tramo || '')}"></select><select name=ln_clase_${i} class=clase>${Object.entries(CLASES).map(([k, n]) => `<option value=${k}${claseDe(l.tipo) === k ? ' selected' : ''}>${n}</option>`).join('')}</select></td>
     <td><input name=ln_lugar_${i} value="${esc(l.lugar || '')}" class=lugar placeholder="Roma o Bs As – Roma"></td>
-    <td><select name=ln_tipo_${i} class=tipo>${TIPOS.map(t => `<option${l.tipo === t ? ' selected' : ''}>${t}</option>`).join('')}</select></td>
     <td><input name=ln_prov_${i} value="${esc(l.proveedor || '')}" placeholder="Proveedor"></td>
     <td><input name=ln_nombre_${i} value="${esc(l.nombre || '')}" placeholder="Hotel, excursión, vuelo…"></td>
     <td><input name=ln_costo_${i} value="${l.costo ?? ''}" class=costo inputmode=decimal placeholder="Costo"></td>
@@ -121,11 +133,11 @@ function editor(it0, { pax, mon }) {
     <td style="text-align:center"><input type=checkbox name=ln_el_${i} value=1 class=el${l.elegido ? ' checked' : ''} title="La que se usa (si no marcás ninguna, va la más barata)"></td>
     <td style="white-space:nowrap"><button type=button onclick="otraOpcion(this)" title="Otro proveedor para lo mismo">⧉</button><button type=button onclick="this.closest('tr').remove();calc()" title="Borrar">🗑</button></td></tr>`;
   const ls = it.lineas?.length ? it.lineas : [{ dia: 1, tipo: 'Aéreo turista', por: 'persona' }];
-  return `<style>.plan{width:100%;border-collapse:collapse;min-width:1050px}.plan th{font-size:11px;text-align:left;padding:4px}.plan td{padding:3px;border-top:1px solid #F0F2F4;vertical-align:middle}.plan input,.plan select{font-size:13px;padding:6px 7px;width:100%;min-width:0}.plan .dia,.plan .hasta{width:46px;text-align:center}.plan .costo{text-align:right;width:95px}.plan .por{width:72px}.plan .tipo{width:170px}.plan .lugar{width:150px}.plan button{padding:4px 7px;font-size:12px}.plan tr.no{opacity:.45}.ptab td{padding:6px 10px}</style>
+  return `<style>.plan{width:100%;border-collapse:collapse;min-width:1050px}.plan th{font-size:11px;text-align:left;padding:4px}.plan td{padding:3px;border-top:1px solid #F0F2F4;vertical-align:middle}.plan input,.plan select{font-size:13px;padding:6px 7px;width:100%;min-width:0}.plan .dia,.plan .hasta{width:46px;text-align:center}.plan .costo{text-align:right;width:95px}.plan .por{width:72px}.plan .cat{width:118px}.plan .detc{min-width:150px}.plan .detc select{margin:1px 0}.plan .lugar{width:150px}.plan button{padding:4px 7px;font-size:12px}.plan tr.no{opacity:.45}.ptab td{padding:6px 10px}</style>
   <input type=hidden name=modo_itin value=1>
   <div class=card><div class=row style="justify-content:space-between"><h2 style="margin:0">🗓️ Armado por día</h2><span class=row><label style="margin:0">Para</label><input name=pax id=pax value="${pax}" inputmode=numeric style="width:60px;text-align:center"><span class=mut>personas</span><label style="margin:0 0 0 10px">Moneda</label><select name=moneda id=moneda style="width:auto"><option value=USD${mon === 'USD' ? ' selected' : ''}>Dólares</option><option value=ARS${mon === 'ARS' ? ' selected' : ''}>Pesos</option></select></span></div>
     <p class=mut style="margin:6px 0 0;font-size:13px">Una fila por cosa. El <b>hotel se carga una vez</b>: día de entrada y "hasta" el último día (1 a 4 = 4 noches), y el costo es el total de esas noches. Con ⧉ sumás <b>otro proveedor</b> para lo mismo; ✓ marca cuál usás (si no marcás, va el más barato). Consultá los precios en las webs de los proveedores.</p>
-    <div style="overflow-x:auto;margin-top:8px"><table class=plan id=plan><tr><th>Día</th><th>Hasta</th><th>Lugar</th><th>Tipo</th><th>Proveedor</th><th>Qué</th><th>Costo</th><th>Por</th><th>Link</th><th>✓</th><th></th></tr>${ls.map(fila).join('')}</table></div>
+    <div style="overflow-x:auto;margin-top:8px"><table class=plan id=plan><tr><th>Día</th><th>Hasta</th><th>Categoría</th><th>Detalle</th><th>Lugar</th><th>Proveedor</th><th>Qué</th><th>Costo</th><th>Por</th><th>Link</th><th>✓</th><th></th></tr>${ls.map(fila).join('')}</table></div>
     <div class=row style="gap:8px;margin-top:8px"><button type=button onclick="otraFila()">+ Fila</button><button type=button onclick="otraFila(true)">+ Día siguiente</button><span class=mut id=fechasPlan style="font-size:13px"></span></div>
     <div style="margin-top:12px"><label>Incluye además, sin precio aparte <span class=mut>(uno por línea: visa, seguro…)</span></label><textarea name=extras rows=2>${esc(it.extras || '')}</textarea></div>
     <template id=tpl-ln>${fila({ dia: '', tipo: 'Hotel 4★', por: 'grupo' }, 'NN')}</template></div>
@@ -141,14 +153,21 @@ function script(sale) {
   const fL=f=>new Date(f+'T12:00:00Z').toLocaleDateString('es-AR',{day:'numeric',month:'numeric',year:'numeric',timeZone:'UTC'});const sumar=(f,n)=>{const d=new Date(f+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)};
   const f=n=>(moneda.value==='ARS'?'$ ':'USD ')+Math.round(n).toLocaleString('es-AR');const num=v=>parseFloat(String(v||'').replace(/\\./g,'').replace(',','.'))||0;
   const clase=t=>({'Aéreo turista':'tur','Aéreo premium economy':'pre','Aéreo business':'bus'})[t]||null,est=t=>(String(t).match(/^Hotel ([345])★$/)||[])[1]||null;
+  const DET={'Aéreo':${JSON.stringify(TRAMOS)},'Hotel':['3★','4★','5★']},CT={tur:'Aéreo turista',pre:'Aéreo premium economy',bus:'Aéreo business'};
+  // el detalle cambia según la categoría: aéreo (ida y vuelta, ida, vuelta + la clase) u hotel (3, 4 o 5 estrellas)
+  function detalle(sel,ini){const tr=sel.closest('tr'),d=tr.querySelector('.det'),cl=tr.querySelector('.clase'),c=sel.value,o=DET[c]||[],v=ini?d.dataset.v:d.value;
+    d.innerHTML=o.map(x=>'<option'+(x===v?' selected':'')+'>'+x+'</option>').join('');if(!o.includes(v)&&c==='Hotel')d.value='4★';d.style.display=o.length?'':'none';cl.style.display=c==='Aéreo'?'':'none';
+    if(c!=='Aéreo'&&c!=='Hotel')tr.querySelector('.detc').dataset.vacio=1;tipoFila(tr);if(!ini){const p=tr.querySelector('.por');p.value=c==='Aéreo'?'persona':'grupo'}}
+  function tipoFila(tr){const c=tr.querySelector('.cat').value,d=tr.querySelector('.det').value,cl=tr.querySelector('.clase').value;tr.querySelector('.tipo').value=c==='Aéreo'?CT[cl]:c==='Hotel'?'Hotel '+d:c}
+  document.querySelectorAll('#plan .cat').forEach(s=>detalle(s,true));
   function filaNueva(tr){const tmp=document.createElement('tbody');tmp.innerHTML=document.getElementById('tpl-ln').innerHTML.replaceAll('NN',nLn++);const nu=tmp.firstElementChild;
-    if(tr)['dia','hasta','lugar','tipo','por'].forEach(c=>{const a=tr.querySelector('.'+c),b=nu.querySelector('.'+c);if(a&&b)b.value=a.value});return nu}
+    if(tr){['dia','hasta','lugar','cat','por'].forEach(c=>{const a=tr.querySelector('.'+c),b=nu.querySelector('.'+c);if(a&&b)b.value=a.value});nu.querySelector('.det').dataset.v=tr.querySelector('.det').value;nu.querySelector('.clase').value=tr.querySelector('.clase').value}detalle(nu.querySelector('.cat'),true);return nu}
   function otraOpcion(b){const tr=b.closest('tr'),nu=filaNueva(tr);tr.after(nu);nu.querySelector('[name^=ln_prov_]').focus();calc()}
   function otraFila(sig){const filas=[...document.querySelectorAll('#plan tr.ln')],ult=filas[filas.length-1],nu=filaNueva(ult);
-    if(ult){const d=parseInt(ult.querySelector('.dia').value)||1;nu.querySelector('.dia').value=sig?d+1:d;nu.querySelector('.hasta').value='';if(sig)nu.querySelector('.tipo').value='Excursión'}else nu.querySelector('.dia').value=1;
+    if(ult){const d=parseInt(ult.querySelector('.dia').value)||1;nu.querySelector('.dia').value=sig?d+1:d;nu.querySelector('.hasta').value='';if(sig){nu.querySelector('.cat').value='Excursión';detalle(nu.querySelector('.cat'))}}else nu.querySelector('.dia').value=1;
     ult?ult.after(nu):document.querySelector('#plan tbody').appendChild(nu);nu.querySelector('.lugar').focus();calc()}
   function validez(n){const x=new Date();x.setDate(x.getDate()+n);valida.value=x.toLocaleDateString('en-CA')}
-  function calc(){const np=Math.max(parseInt(pax.value)||1,1),mA=num(document.querySelector('[name=m_aereo]').value),mT=num(document.querySelector('[name=m_terr]').value),G={};
+  function calc(){document.querySelectorAll('#plan tr.ln').forEach(tipoFila);const np=Math.max(parseInt(pax.value)||1,1),mA=num(document.querySelector('[name=m_aereo]').value),mT=num(document.querySelector('[name=m_terr]').value),G={};
     const rows=[...document.querySelectorAll('#plan tr.ln')];rows.forEach(tr=>{const k=tr.querySelector('.dia').value+'|'+tr.querySelector('.lugar').value.toLowerCase()+'|'+tr.querySelector('.tipo').value;(G[k]=G[k]||[]).push(tr)});
     const us=[];Object.values(G).forEach(g=>{const m=g.find(t=>t.querySelector('.el').checked)||g.filter(t=>num(t.querySelector('.costo').value)).sort((a,b)=>num(a.querySelector('.costo').value)-num(b.querySelector('.costo').value))[0]||g[0];g.forEach(t=>t.classList.toggle('no',g.length>1&&t!==m));us.push(m)});
     const pp=t=>num(t.querySelector('.costo').value)/(t.querySelector('.por').value==='persona'?1:np),tipo=t=>t.querySelector('.tipo').value;
@@ -186,7 +205,7 @@ function cliente(it0, k, $) {
     return `<li style="margin-bottom:10px"><b>${t.desde === t.hasta ? 'Día ' + t.desde : `Días ${t.desde}–${t.hasta}`} · ${esc(t.lugar)}</b> <span class=mut>(${sale ? `${fd(t.desde)} → ${fechaL(sumar(sale, t.hasta))} · ` : ''}${n} noche${n > 1 ? 's' : ''})</span>
       ${Object.keys(t.h).length ? `<div style="font-size:14px">🏨 ${['3', '4', '5'].filter(s => t.h[s]).map(s => `${s}★ ${esc(t.h[s])}`).join(' · ')}</div>` : ''}${ev.map(l => evento(l, t)).join('')}</li>`; }).join('');
   const sueltos = otros.filter(l => !usados.has(l));
-  const rutas = [...new Set(u.filter(l => claseDe(l.tipo) && (l.lugar || l.nombre)).map(l => [l.lugar, l.nombre].filter(Boolean).join(' · ')))];
+  const rutas = [...new Set(u.filter(l => claseDe(l.tipo) && (l.lugar || l.nombre)).map(l => [l.lugar, l.tramo ? l.tramo.toLowerCase() : '', l.nombre].filter(Boolean).join(' · ')))];
   const extras = String(it.extras || '').split('\n').map(x => x.trim()).filter(Boolean);
   const el = eleccion(it, pr), ej = pr.aereo[el.aereo] && pr.terr[el.est] ? `Por ejemplo, ${CLASES[el.aereo].toLowerCase()} + ${el.est === 'sin' ? 'terrestre' : el.est + '★'}: <b>${$(Math.round(pr.aereo[el.aereo].p + pr.terr[el.est].p))}</b> por persona.` : '';
   const tabla = (tit, filas) => filas.length ? `<table style="width:100%;border-collapse:collapse;margin-top:10px"><tr><th style="text-align:left;padding:6px 8px;border-bottom:2px solid #E1E5EA">${tit}</th><th style="text-align:right;padding:6px 8px;border-bottom:2px solid #E1E5EA">Precio</th></tr>${filas.map(([nm, p]) => `<tr><td style="padding:6px 8px;border-bottom:1px solid #F0F2F4">${nm}</td><td style="text-align:right;padding:6px 8px;border-bottom:1px solid #F0F2F4"><b>${$(Math.round(p))}</b></td></tr>`).join('')}</table>` : '';
@@ -200,4 +219,4 @@ function cliente(it0, k, $) {
 // cómo se nombra la opción elegida (para el repaso y Lo que confirmó)
 const nombreEleccion = (it, pax) => { const { el } = totales(it, pax); return [el.aereo ? 'Aéreo ' + CLASES[el.aereo].toLowerCase() : '', el.est && el.est !== 'sin' ? `alojamiento ${el.est}★` : ''].filter(Boolean).join(' + '); };
 
-module.exports = { CLASES, ESTRELLAS, TIPOS, normalizar, inicial, sinPrecios, precios, eleccion, totales, items, leer, editor, script, cliente, nombreEleccion, fechaL };
+module.exports = { CLASES, ESTRELLAS, TIPOS, CATS, normalizar, inicial, sinPrecios, precios, eleccion, totales, items, leer, editor, script, cliente, nombreEleccion, fechaL };
