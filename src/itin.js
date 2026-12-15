@@ -9,12 +9,14 @@ const CLASES = { tur: 'Turista', pre: 'Premium economy', bus: 'Business' };
 const ESTRELLAS = { 3: 'Alojamiento 3★', 4: 'Alojamiento 4★', 5: 'Alojamiento 5★' };
 const TIPOS = ['Aéreo turista', 'Aéreo premium economy', 'Aéreo business', 'Hotel 3★', 'Hotel 4★', 'Hotel 5★', 'Traslado', 'Tren', 'Ferry', 'Bus', 'Excursión', 'Auto', 'Asistencia', 'Otro'];
 // en la planilla: Categoría (aéreo, hotel, tren…) y Detalle (ida y vuelta / ida / vuelta y la clase; 3★, 4★, 5★)
-const CATS = ['Aéreo', 'Hotel', 'Traslado', 'Tren', 'Ferry', 'Bus', 'Excursión', 'Auto', 'Asistencia', 'Otro'];
+const CATS = ['Aéreo', 'Hotel', 'Traslado', 'Excursión', 'Asistencia', 'Otro'];
+// traslado: el detalle dice cómo (transfer, tren, ferry, bus, auto)
+const MEDIOS = ['Transfer', 'Tren', 'Ferry', 'Bus', 'Auto'];
 const TRAMOS = ['Ida y vuelta', 'Ida', 'Vuelta', 'Interno'];
 // adicionales: van en todas las opciones (se suman al terrestre)
 const ADIC = ['Asistencia al viajero', 'Visa', 'Seguro de cancelación', 'Alquiler de auto', 'Traslado', 'Excursión', 'Otro'];
 const CLASE_TIPO = { tur: 'Aéreo turista', pre: 'Aéreo premium economy', bus: 'Aéreo business' };
-const catDe = t => /^Aéreo/.test(t || '') ? 'Aéreo' : /^Hotel/.test(t || '') ? 'Hotel' : (CATS.includes(t) ? t : 'Otro');
+const catDe = t => /^Aéreo/.test(t || '') ? 'Aéreo' : /^Hotel/.test(t || '') ? 'Hotel' : ['Traslado', 'Tren', 'Ferry', 'Bus', 'Auto'].includes(t) ? 'Traslado' : (CATS.includes(t) ? t : 'Otro');
 const claseDe = t => ({ 'Aéreo turista': 'tur', 'Aéreo premium economy': 'pre', 'Aéreo business': 'bus' })[t] || null;
 const estDe = t => (String(t || '').match(/^Hotel ([345])★$/) || [])[1] || null;
 const num = v => { const n = Number(String(v ?? '').replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) && n > 0 ? n : null; };
@@ -108,7 +110,7 @@ function leer(b) {
       return { adic: true, dia: 0, lugar: '', tipo: t, nombre: String(b['ln_nombre_' + id] || '').trim() || null, proveedor: String(b['ln_prov_' + id] || '').trim() || null, costo: num(b['ln_costo_' + id]), ...(String(b['ln_m_' + id] ?? '').trim() !== '' ? { margen: numM(b['ln_m_' + id]) } : {}),
         por: b['ln_por_' + id] === 'grupo' ? 'grupo' : 'persona', ...(link ? { link: /^https?:\/\//i.test(link) ? link : 'https://' + link } : {}), ...(b['ln_el_' + id] ? { elegido: true } : {}) }; }
     const cat = CATS.includes(b['ln_cat_' + id]) ? b['ln_cat_' + id] : 'Otro', det = String(b['ln_det_' + id] || '');
-    const tipo = cat === 'Aéreo' ? CLASE_TIPO[b['ln_clase_' + id]] || 'Aéreo turista' : cat === 'Hotel' ? (/^[345]★$/.test(det) ? 'Hotel ' + det : 'Hotel 4★') : cat;
+    const tipo = cat === 'Aéreo' ? CLASE_TIPO[b['ln_clase_' + id]] || 'Aéreo turista' : cat === 'Hotel' ? (/^[345]★$/.test(det) ? 'Hotel ' + det : 'Hotel 4★') : cat === 'Traslado' ? (MEDIOS.includes(det) && det !== 'Transfer' ? det : 'Traslado') : cat;
     const tramo = cat === 'Aéreo' && TRAMOS.includes(det) ? det : null;
     const link = String(b['ln_link_' + id] || '').trim();
     return { dia, ...(hasta && hasta > dia ? { hasta } : {}), lugar: String(b['ln_lugar_' + id] || '').trim(), tipo, ...(tramo ? { tramo } : {}), proveedor: String(b['ln_prov_' + id] || '').trim() || null, nombre: String(b['ln_nombre_' + id] || '').trim() || null,
@@ -126,7 +128,7 @@ function editor(it0, { pax, mon }) {
     <td><input name=ln_hasta_${i} value="${l.hasta || ''}" class=hasta inputmode=numeric placeholder="—" title="Última noche en ese hotel"><div class=noches></div></td>
     <td><input name=ln_lugar_${i} value="${esc(l.lugar || '')}" class=lugar placeholder="Roma · o Bs As – Roma"></td>
     <td><select name=ln_cat_${i} class=cat onchange="detalle(this)">${CATS.map(t => `<option${catDe(l.tipo) === t ? ' selected' : ''}>${t}</option>`).join('')}</select><input type=hidden class=tipo value="${esc(l.tipo || '')}"></td>
-    <td class=detc><select name=ln_det_${i} class=det data-v="${esc(catDe(l.tipo) === 'Hotel' ? (estDe(l.tipo) || '4') + '★' : l.tramo || '')}"></select><select name=ln_clase_${i} class=clase>${Object.entries(CLASES).map(([k, n]) => `<option value=${k}${claseDe(l.tipo) === k ? ' selected' : ''}>${n}</option>`).join('')}</select></td>
+    <td class=detc><select name=ln_det_${i} class=det data-v="${esc(catDe(l.tipo) === 'Hotel' ? (estDe(l.tipo) || '4') + '★' : catDe(l.tipo) === 'Traslado' ? (l.tipo === 'Traslado' ? 'Transfer' : l.tipo) : l.tramo || '')}"></select><select name=ln_clase_${i} class=clase>${Object.entries(CLASES).map(([k, n]) => `<option value=${k}${claseDe(l.tipo) === k ? ' selected' : ''}>${n}</option>`).join('')}</select></td>
     <td><input name=ln_prov_${i} value="${esc(l.proveedor || '')}" placeholder="Proveedor"><input type=hidden name=ln_nombre_${i} value="${esc(l.nombre || '')}"></td>
     <td><input name=ln_costo_${i} value="${l.costo ?? ''}" class=costo inputmode=decimal placeholder="Costo"></td>
     <td><select name=ln_por_${i} class=por><option value=grupo${l.por !== 'persona' ? ' selected' : ''}>grupo</option><option value=persona${l.por === 'persona' ? ' selected' : ''}>c/u</option></select></td>
@@ -152,7 +154,7 @@ function editor(it0, { pax, mon }) {
   <input type=hidden name=modo_itin value=1>
   <div class=card><div class=row style="justify-content:space-between"><h2 style="margin:0">🗓️ Armado por día</h2><span class=row><label style="margin:0">Para</label><input name=pax id=pax value="${pax}" inputmode=numeric style="width:60px;text-align:center"><span class=mut>personas</span><label style="margin:0 0 0 10px">Moneda</label><select name=moneda id=moneda style="width:auto"><option value=USD${mon === 'USD' ? ' selected' : ''}>Dólares</option><option value=ARS${mon === 'ARS' ? ' selected' : ''}>Pesos</option></select></span></div>
     
-    <div style="overflow-x:auto;margin-top:8px"><table class=plan id=plan><tr><th title="Día del viaje (el 1 es el de salida)">Día</th><th title="Solo hoteles: la última noche en ese hotel. Con «+ Día siguiente, mismos hoteles» se completa solo">Hasta</th><th title="Ciudad, o el tramo si es un vuelo o traslado (Buenos Aires – Roma)">Destino / tramo</th><th>Categoría</th><th title="Aéreo: ida y vuelta, ida, vuelta o interno, y la clase. Hotel: las estrellas">Detalle</th><th>Proveedor</th><th title="El costo neto. En hoteles, el total de todas las noches">Costo</th><th title="Si el costo es de todo el grupo o de cada persona (c/u)">Por</th><th>Link</th><th title="Viene puesto: 5% aéreo, 20% el resto">Margen %</th><th title="Lo que le cobrás. Si la cambiás, se ajusta el margen">Venta</th><th title="Si cargaste varias opciones para lo mismo (con ⧉), marcá cuál usás. Si no marcás ninguna, va la más barata">Usar</th><th></th></tr>${ls.map(fila).join('')}</table></div>
+    <div style="overflow-x:auto;margin-top:8px"><table class=plan id=plan><tr><th title="Día del viaje (el 1 es el de salida)">Día</th><th title="Solo hoteles: la última noche en ese hotel. Con «+ Día siguiente, mismos hoteles» se completa solo">Hasta</th><th title="Ciudad, o el tramo si es un vuelo o traslado (Buenos Aires – Roma)">Destino / tramo</th><th>Categoría</th><th title="Aéreo: ida y vuelta, ida, vuelta o interno, y la clase. Hotel: las estrellas. Traslado: transfer, tren, ferry, bus o auto">Detalle</th><th>Proveedor</th><th title="El costo neto. En hoteles, el total de todas las noches">Costo</th><th title="Si el costo es de todo el grupo o de cada persona (c/u)">Por</th><th>Link</th><th title="Viene puesto: 5% aéreo, 20% el resto">Margen %</th><th title="Lo que le cobrás. Si la cambiás, se ajusta el margen">Venta</th><th title="Si cargaste varias opciones para lo mismo (con ⧉), marcá cuál usás. Si no marcás ninguna, va la más barata">Usar</th><th></th></tr>${ls.map(fila).join('')}</table></div>
     <div id=revision class=aviso style="margin-top:8px;display:none"></div>
     <div class=row style="gap:8px;margin-top:8px"><button type=button id=bFila onclick="otraFila()" title="Otra cosa ese mismo día: excursión, tren, traslado…">➕ Agregar al día 1</button><button type=button id=bMismo class=p onclick="mismosHoteles()" title="Siguen en el mismo lugar: los hoteles suman una noche solos">🛏️ Día 2: siguen en el mismo hotel</button><button type=button id=bOtro onclick="otroLugar()" title="Cambian de lugar: se agregan el traslado y el hotel del lugar nuevo">🧳 Día 2: se mueven a otro lugar</button><span class=mut id=fechasPlan style="font-size:13px"></span></div><div id=avisoDia class=aviso style="margin-top:8px;display:none"></div>
     <h3 style="margin:18px 0 4px">➕ Adicionales <span class=mut style="font-size:13px;font-weight:500">(van en todas las opciones: asistencia, visa, seguro…)</span></h3>
@@ -171,12 +173,12 @@ function script(sale, noches) {
   const fL=f=>new Date(f+'T12:00:00Z').toLocaleDateString('es-AR',{day:'numeric',month:'numeric',year:'numeric',timeZone:'UTC'});const sumar=(f,n)=>{const d=new Date(f+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)};
   const f=n=>(moneda.value==='ARS'?'$ ':'USD ')+Math.round(n).toLocaleString('es-AR');const num=v=>parseFloat(String(v||'').replace(/\\./g,'').replace(',','.'))||0;
   const clase=t=>({'Aéreo turista':'tur','Aéreo premium economy':'pre','Aéreo business':'bus'})[t]||null,est=t=>(String(t).match(/^Hotel ([345])★$/)||[])[1]||null;
-  const DET={'Aéreo':${JSON.stringify(TRAMOS)},'Hotel':['3★','4★','5★']},CT={tur:'Aéreo turista',pre:'Aéreo premium economy',bus:'Aéreo business'};
+  const DET={'Aéreo':${JSON.stringify(TRAMOS)},'Hotel':['3★','4★','5★'],'Traslado':${JSON.stringify(MEDIOS)}},CT={tur:'Aéreo turista',pre:'Aéreo premium economy',bus:'Aéreo business'};
   // el detalle cambia según la categoría: aéreo (ida y vuelta, ida, vuelta + la clase) u hotel (3, 4 o 5 estrellas)
   function detalle(sel,ini){const tr=sel.closest('tr'),d=tr.querySelector('.det'),cl=tr.querySelector('.clase'),c=sel.value,o=DET[c]||[],v=ini?d.dataset.v:d.value;
-    d.innerHTML=o.map(x=>'<option'+(x===v?' selected':'')+'>'+x+'</option>').join('');if(!o.includes(v)&&c==='Hotel')d.value='4★';d.style.display=o.length?'':'none';cl.style.display=c==='Aéreo'?'':'none';
+    d.innerHTML=o.map(x=>'<option'+(x===v?' selected':'')+'>'+x+'</option>').join('');if(!o.includes(v)&&c==='Hotel')d.value='4★';if(!o.includes(v)&&c==='Traslado')d.value='Transfer';d.style.display=o.length?'':'none';cl.style.display=c==='Aéreo'?'':'none';
     if(c!=='Aéreo'&&c!=='Hotel')tr.querySelector('.detc').dataset.vacio=1;tipoFila(tr);if(!ini){tr.querySelector('.por').value=c==='Aéreo'?'persona':'grupo';tr.querySelector('.mg').value=c==='Aéreo'?5:20}}
-  function tipoFila(tr){const c=tr.querySelector('.cat').value,d=tr.querySelector('.det').value,cl=tr.querySelector('.clase').value;tr.querySelector('.tipo').value=c==='Aéreo'?CT[cl]:c==='Hotel'?'Hotel '+d:c}
+  function tipoFila(tr){const c=tr.querySelector('.cat').value,d=tr.querySelector('.det').value,cl=tr.querySelector('.clase').value;tr.querySelector('.tipo').value=c==='Aéreo'?CT[cl]:c==='Hotel'?'Hotel '+d:c==='Traslado'?(d&&d!=='Transfer'?d:'Traslado'):c}
   document.querySelectorAll('#plan .cat').forEach(s=>detalle(s,true));
   function filaNueva(tr){const tmp=document.createElement('tbody');tmp.innerHTML=document.getElementById('tpl-ln').innerHTML.replaceAll('NN',nLn++);const nu=tmp.firstElementChild;
     if(tr){['dia','hasta','lugar','cat','por','mg'].forEach(c=>{const a=tr.querySelector('.'+c),b=nu.querySelector('.'+c);if(a&&b)b.value=a.value});nu.querySelector('.det').dataset.v=tr.querySelector('.det').value;nu.querySelector('.clase').value=tr.querySelector('.clase').value}detalle(nu.querySelector('.cat'),true);return nu}
