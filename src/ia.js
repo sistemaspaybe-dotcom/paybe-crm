@@ -481,7 +481,7 @@ async function textoResumen(casoId) {
   const cat = String(c.categoria || '').split(' · ').filter(Boolean).map(x => x === 'Sin preferencia (lo que proponga Paybe)' ? 'alojamiento a propuesta nuestra' : x === 'Sin preferencia' ? 'vuelo a propuesta nuestra'
     : ['Económico', 'Premium economy', 'Business', 'Primera'].includes(x) ? 'vuelo ' + x.toLowerCase() : /^Hotel (\d)★$/.test(x) ? 'hotel ' + x.match(/\d/)[0] + ' estrellas' : x.toLowerCase()).join(' y ');
   const viajan = c.adultos ? `${c.adultos} adulto${c.adultos > 1 ? 's' : ''}${c.menores ? ` y ${c.menores} menor${c.menores > 1 ? 'es' : ''}` : ''}` : c.cuantos;
-  const comun = [viajan, c.salida && 'saliendo desde ' + c.salida, cat, c.presupuesto && 'presupuesto: ' + c.presupuesto].filter(Boolean).join(', ');
+  const comun = [viajan, c.salida && 'saliendo desde ' + c.salida, cat, c.presupuesto && !/no sab|ni idea|no tengo|no s[eé]/i.test(c.presupuesto) && 'presupuesto: ' + c.presupuesto].filter(Boolean).join(', ');
   const visas = ds.filter(d => d.visa_necesita).map(d => d.visa_tiene === 'tiene' ? `ya tienen la visa para ${d.nombre}` : `para ${d.nombre.split(' + ')[0]} te la podemos tramitar nosotros`);
   const detalle = [...lineas, comun && `${ds.length === 2 ? 'Para las dos' : ds.length > 2 ? 'Para todas' : 'Para el viaje'}: ${comun}.`, visas.length && '🛂 Visa: ' + visas.join('; ') + '.'].filter(Boolean).join('\n');
   const M = await reglas.mensajes();
