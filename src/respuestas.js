@@ -124,7 +124,7 @@ async function pedirDocs(casoId) {
   const vt = ds.filter(d => d.visa_necesita).map(d => d.visa_tiene);
   const visa = vt.includes('tiene') || c.visa === 'tiene' ? ' Y una foto de la visa de cada uno (nos contaron que ya la tienen).' : vt.includes('tramitamos') || c.visa === 'tramitamos' ? ' Para la visa, que la tramitamos nosotros, con el pasaporte alcanza: si necesitamos algo más te avisamos.' : '';
   const n = viajan(c);
-  const texto = reglas.completar((await reglas.mensajes()).pedir_docs, { nombre: reglas.primerNombre(c.nombre), destino: ds.find(d => d.estado === 'eligio')?.nombre || c.destino || 'tu viaje', telefono, visa })
+  const texto = reglas.completar((await reglas.mensajes()).pedir_docs, { nombre: reglas.primerNombre(c.nombre), destino: ds.find(d => d.estado === 'eligio')?.nombre || c.destino || 'tu viaje', telefono, visa, menores: +c.menores > 0 ? ' Como viajan menores, también la partida de nacimiento de cada uno y, si no viajan con ambos padres, la autorización de viaje.' : '' })
     + (n > 1 ? `\n\nSon ${n} pasajeros: necesitamos el pasaporte de cada uno (vos y ${n === 2 ? 'tu acompañante' : `tus ${n - 1} acompañantes`}).` : '');
   await q(`update casos set fase='venta', etapa='docs', docs_pedidos_en=now(), actualizado=now() where id=$1`, [casoId]);
   await log(casoId, 'CRM', `4.1 · Pasa a Cliente: se le pide la documentación de los ${n} pasajero${n > 1 ? 's' : ''}. Cuando llegue cada documento, la IA lo lee y arma el pasajero.`);
