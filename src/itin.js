@@ -42,11 +42,17 @@ function inicial(d, ciudades) {
   const cs = cs0.flatMap(c => { const ps = partir(c.nombre); return ps.length > 1 ? ps.map(n => ({ nombre: n, dias: null })) : [{ ...c, nombre: ps[0] || c.nombre }]; }), L = [];
   const lista = cs.length ? cs : partir(d.nombre).map(n => ({ nombre: n, dias: null }));
   if (lista.length === 1 && !lista[0].dias) lista[0].dias = d.dias;
-  L.push({ dia: 1, lugar: `${d.salida || 'Buenos Aires'} – ${lista[0].nombre}`, tipo: 'Aéreo turista', tramo: 'Ida y vuelta', por: 'persona' });
+  // lo que siempre tiene que estar: el vuelo (ida y vuelta, o ida a la primera ciudad y vuelta desde la última),
+  // un hotel por cada noche y cómo se pasa de un lugar al otro
+  const sal = d.salida || 'Buenos Aires', ult = lista[lista.length - 1].nombre;
+  if (lista.length > 1) L.push({ dia: 1, lugar: `${sal} – ${lista[0].nombre}`, tipo: 'Aéreo turista', tramo: 'Ida', por: 'persona' });
+  else L.push({ dia: 1, lugar: `${sal} – ${lista[0].nombre}`, tipo: 'Aéreo turista', tramo: 'Ida y vuelta', por: 'persona' });
   let dia = 1;
-  for (const c of lista) { const n = Number(c.dias) || (lista.length === 1 ? Number(d.dias) || null : null);
+  lista.forEach((c, j) => { const n = Number(c.dias) || null;
+    if (j > 0) L.push({ dia, lugar: `${lista[j - 1].nombre} – ${c.nombre}`, tipo: 'Traslado', por: 'grupo' });
     for (const s of ['3', '4', '5']) L.push({ dia, ...(n ? { hasta: dia + n - 1 } : {}), lugar: c.nombre, tipo: `Hotel ${s}★`, por: 'grupo' });
-    dia += n || 1; }
+    dia += n || 1; });
+  if (lista.length > 1) L.push({ dia, lugar: `${ult} – ${sal}`, tipo: 'Aéreo turista', tramo: 'Vuelta', por: 'persona' });
   return { lineas: L, m_aereo: 5, m_terr: 20, extras: '', eleccion: {} };
 }
 // para usar una cotización vieja como base: se copia la planilla sin precios (hay que consultarlos de nuevo)
@@ -137,6 +143,7 @@ function editor(it0, { pax, mon }) {
   <div class=card><div class=row style="justify-content:space-between"><h2 style="margin:0">🗓️ Armado por día</h2><span class=row><label style="margin:0">Para</label><input name=pax id=pax value="${pax}" inputmode=numeric style="width:60px;text-align:center"><span class=mut>personas</span><label style="margin:0 0 0 10px">Moneda</label><select name=moneda id=moneda style="width:auto"><option value=USD${mon === 'USD' ? ' selected' : ''}>Dólares</option><option value=ARS${mon === 'ARS' ? ' selected' : ''}>Pesos</option></select></span></div>
     <p class=mut style="margin:6px 0 0;font-size:13px">Una fila por cosa. El <b>hotel se carga una vez</b>: día de entrada y "hasta" el último día (1 a 4 = 4 noches), y el costo es el total de esas noches. Con ⧉ sumás <b>otro proveedor</b> para lo mismo; ✓ marca cuál usás (si no marcás, va el más barato). Consultá los precios en las webs de los proveedores.</p>
     <div style="overflow-x:auto;margin-top:8px"><table class=plan id=plan><tr><th>Día</th><th>Hasta</th><th>Categoría</th><th>Detalle</th><th>Lugar</th><th>Proveedor / hotel</th><th>Costo</th><th>Por</th><th>Link</th><th>✓</th><th></th></tr>${ls.map(fila).join('')}</table></div>
+    <div id=revision class=aviso style="margin-top:8px;display:none"></div>
     <div class=row style="gap:8px;margin-top:8px"><button type=button onclick="otraFila()">+ Fila</button><button type=button onclick="otraFila(true)">+ Día siguiente</button><span class=mut id=fechasPlan style="font-size:13px"></span></div>
     <div style="margin-top:12px"><label>Incluye además, sin precio aparte <span class=mut>(uno por línea: visa, seguro…)</span></label><textarea name=extras rows=2>${esc(it.extras || '')}</textarea></div>
     <template id=tpl-ln>${fila({ dia: '', tipo: 'Hotel 4★', por: 'grupo' }, 'NN')}</template></div>
@@ -146,9 +153,9 @@ function editor(it0, { pax, mon }) {
     <div class=row style="gap:8px;margin-top:14px;padding:10px 12px;background:#F4F7FA;border-radius:10px;flex-wrap:wrap"><b>Opción propuesta / elegida:</b><select name=el_aereo id=el_aereo style="width:auto"><option value=none${el.aereo === 'none' ? ' selected' : ''}>Sin aéreo</option>${Object.entries(CLASES).map(([k, n]) => `<option value=${k}${(el.aereo || 'tur') === k ? ' selected' : ''}>${n}</option>`).join('')}</select><span>+</span><select name=el_est id=el_est style="width:auto">${Object.entries(ESTRELLAS).map(([k, n]) => `<option value=${k}${(el.est || '4') === k ? ' selected' : ''}>${n}</option>`).join('')}<option value=sin${el.est === 'sin' ? ' selected' : ''}>Sin hotel</option></select><span class=mut style="font-size:13px">Con esta se calculan el precio, la seña y el repaso. Cuando el cliente elija otra, cambiala acá.</span></div></div>`;
 }
 // el script: precios en vivo, otro proveedor, día siguiente y fechas
-function script(sale) {
+function script(sale, noches) {
   return `<script>
-  const SALE=${JSON.stringify(sale || null)},CL=${JSON.stringify(CLASES)},ES=${JSON.stringify(ESTRELLAS)};let nLn=Math.max(0,...[...document.querySelectorAll('tr.ln')].map(t=>+t.dataset.id||0))+1;
+  const NOCHES=${Number(noches) || 0},SALE=${JSON.stringify(sale || null)},CL=${JSON.stringify(CLASES)},ES=${JSON.stringify(ESTRELLAS)};let nLn=Math.max(0,...[...document.querySelectorAll('tr.ln')].map(t=>+t.dataset.id||0))+1;
   const fL=f=>new Date(f+'T12:00:00Z').toLocaleDateString('es-AR',{day:'numeric',month:'numeric',year:'numeric',timeZone:'UTC'});const sumar=(f,n)=>{const d=new Date(f+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)};
   const f=n=>(moneda.value==='ARS'?'$ ':'USD ')+Math.round(n).toLocaleString('es-AR');const num=v=>parseFloat(String(v||'').replace(/\\./g,'').replace(',','.'))||0;
   const clase=t=>({'Aéreo turista':'tur','Aéreo premium economy':'pre','Aéreo business':'bus'})[t]||null,est=t=>(String(t).match(/^Hotel ([345])★$/)||[])[1]||null;
@@ -180,6 +187,15 @@ function script(sale) {
     r_costo.textContent=f(c);r_margen.textContent=f(mg)+' pp · '+pct.toFixed(1)+'%';r_precio.textContent=f(p);r_tot.textContent=f(p*np)+' ('+np+' pers.)';r_ctot.textContent=f(c*np);r_alerta.style.display=p&&pct<10?'':'none';
     if(window.f_opc)f_opc.style.display='none';r_presu.style.display='none';r_total.textContent=p?'Seña: '+f(p*(parseFloat(document.querySelector('[name=sena_pct]').value)||0)/100)+' por persona':'';
     const s=(document.querySelector('[name=sale]')||{}).value||SALE,max=Math.max(0,...rows.map(t=>parseInt(t.querySelector('.hasta').value)||parseInt(t.querySelector('.dia').value)||0));
+    // revisión: cada noche con hotel, el vuelo de ida y de vuelta, y cómo se pasa de un lugar al otro
+    const cat=t=>t.querySelector('.cat').value,det=t=>t.querySelector('.det').value,dia=t=>parseInt(t.querySelector('.dia').value)||0,hasta=t=>parseInt(t.querySelector('.hasta').value)||dia(t);
+    const hot=rows.filter(t=>cat(t)==='Hotel'),noches=NOCHES||Math.max(0,...hot.map(hasta)),cub=new Set();hot.forEach(t=>{for(let x=dia(t);x<=hasta(t);x++)cub.add(x)});
+    const faltan=[];for(let x=1;x<=noches;x++)if(!cub.has(x))faltan.push(x);
+    const av=rows.filter(t=>cat(t)==='Aéreo'),ida=av.some(t=>['Ida y vuelta','Ida'].includes(det(t))),vta=av.some(t=>['Ida y vuelta','Vuelta'].includes(det(t)));
+    const lug=[];hot.slice().sort((a,b)=>dia(a)-dia(b)).forEach(t=>{const l=t.querySelector('.lugar').value.trim().toLowerCase();if(l&&(!lug.length||lug[lug.length-1].l!==l))lug.push({l,d:dia(t),n:t.querySelector('.lugar').value.trim()})});
+    const mov=['Traslado','Tren','Ferry','Bus','Auto'],sinMov=lug.slice(1).filter((x,i)=>!rows.some(t=>dia(t)===x.d&&(mov.includes(cat(t))||(cat(t)==='Aéreo'&&det(t)==='Interno')))).map((x,i)=>x.n);
+    const msj=[];if(faltan.length)msj.push('Noches sin hotel: '+(faltan.length>6?faltan.slice(0,6).join(', ')+'…':faltan.join(', '))+(NOCHES?' (el viaje tiene '+NOCHES+' noches)':''));if(!ida)msj.push('Falta el vuelo de ida');if(!vta)msj.push('Falta el vuelo de vuelta');if(sinMov.length)msj.push('Falta cómo llegan a '+sinMov.join(', ')+' (traslado, tren, ferry, bus o vuelo interno)');
+    revision.style.display=msj.length?'':'none';revision.innerHTML='⚠️ '+msj.join(' · ');
     fechasPlan.textContent=s&&max?'Día 1 = '+fL(s)+' · día '+max+' = '+fL(sumar(s,max-1)):(max?'Cargá la fecha de salida (abajo) para ver la fecha de cada día':'')}
   document.addEventListener('input',calc);document.addEventListener('change',calc);calc();
   </script>`;
