@@ -125,8 +125,7 @@ function editor(it0, { pax, mon }) {
     <td><select name=ln_cat_${i} class=cat onchange="detalle(this)">${CATS.map(t => `<option${catDe(l.tipo) === t ? ' selected' : ''}>${t}</option>`).join('')}</select><input type=hidden class=tipo value="${esc(l.tipo || '')}"></td>
     <td class=detc><select name=ln_det_${i} class=det data-v="${esc(catDe(l.tipo) === 'Hotel' ? (estDe(l.tipo) || '4') + '★' : l.tramo || '')}"></select><select name=ln_clase_${i} class=clase>${Object.entries(CLASES).map(([k, n]) => `<option value=${k}${claseDe(l.tipo) === k ? ' selected' : ''}>${n}</option>`).join('')}</select></td>
     <td><input name=ln_lugar_${i} value="${esc(l.lugar || '')}" class=lugar placeholder="Roma o Bs As – Roma"></td>
-    <td><input name=ln_prov_${i} value="${esc(l.proveedor || '')}" placeholder="Proveedor"></td>
-    <td><input name=ln_nombre_${i} value="${esc(l.nombre || '')}" placeholder="Hotel, excursión, vuelo…"></td>
+    <td><input name=ln_prov_${i} value="${esc(l.proveedor || '')}" placeholder="Proveedor u hotel"><input type=hidden name=ln_nombre_${i} value="${esc(l.nombre || '')}"></td>
     <td><input name=ln_costo_${i} value="${l.costo ?? ''}" class=costo inputmode=decimal placeholder="Costo"></td>
     <td><select name=ln_por_${i} class=por><option value=grupo${l.por !== 'persona' ? ' selected' : ''}>grupo</option><option value=persona${l.por === 'persona' ? ' selected' : ''}>c/u</option></select></td>
     <td><div class=row style="gap:3px;flex-wrap:nowrap"><input name=ln_link_${i} value="${esc(l.link || '')}" placeholder="Link" inputmode=url>${/^https?:\/\//.test(l.link || '') ? `<a href="${esc(l.link)}" target=_blank rel=noopener title="Abrir">↗</a>` : ''}</div></td>
@@ -137,7 +136,7 @@ function editor(it0, { pax, mon }) {
   <input type=hidden name=modo_itin value=1>
   <div class=card><div class=row style="justify-content:space-between"><h2 style="margin:0">🗓️ Armado por día</h2><span class=row><label style="margin:0">Para</label><input name=pax id=pax value="${pax}" inputmode=numeric style="width:60px;text-align:center"><span class=mut>personas</span><label style="margin:0 0 0 10px">Moneda</label><select name=moneda id=moneda style="width:auto"><option value=USD${mon === 'USD' ? ' selected' : ''}>Dólares</option><option value=ARS${mon === 'ARS' ? ' selected' : ''}>Pesos</option></select></span></div>
     <p class=mut style="margin:6px 0 0;font-size:13px">Una fila por cosa. El <b>hotel se carga una vez</b>: día de entrada y "hasta" el último día (1 a 4 = 4 noches), y el costo es el total de esas noches. Con ⧉ sumás <b>otro proveedor</b> para lo mismo; ✓ marca cuál usás (si no marcás, va el más barato). Consultá los precios en las webs de los proveedores.</p>
-    <div style="overflow-x:auto;margin-top:8px"><table class=plan id=plan><tr><th>Día</th><th>Hasta</th><th>Categoría</th><th>Detalle</th><th>Lugar</th><th>Proveedor</th><th>Qué</th><th>Costo</th><th>Por</th><th>Link</th><th>✓</th><th></th></tr>${ls.map(fila).join('')}</table></div>
+    <div style="overflow-x:auto;margin-top:8px"><table class=plan id=plan><tr><th>Día</th><th>Hasta</th><th>Categoría</th><th>Detalle</th><th>Lugar</th><th>Proveedor / hotel</th><th>Costo</th><th>Por</th><th>Link</th><th>✓</th><th></th></tr>${ls.map(fila).join('')}</table></div>
     <div class=row style="gap:8px;margin-top:8px"><button type=button onclick="otraFila()">+ Fila</button><button type=button onclick="otraFila(true)">+ Día siguiente</button><span class=mut id=fechasPlan style="font-size:13px"></span></div>
     <div style="margin-top:12px"><label>Incluye además, sin precio aparte <span class=mut>(uno por línea: visa, seguro…)</span></label><textarea name=extras rows=2>${esc(it.extras || '')}</textarea></div>
     <template id=tpl-ln>${fila({ dia: '', tipo: 'Hotel 4★', por: 'grupo' }, 'NN')}</template></div>
@@ -195,7 +194,7 @@ function cliente(it0, k, $) {
   for (const l of u.filter(x => estDe(x.tipo) && pr.terr[estDe(x.tipo)])) { const h = l.hasta || l.dia;
     let t = tramos.find(x => x.lugar.toLowerCase() === String(l.lugar).toLowerCase() && x.desde === l.dia);
     if (!t) { t = { lugar: l.lugar, desde: l.dia, hasta: h, h: {} }; tramos.push(t); }
-    t.hasta = Math.max(t.hasta, h); if (l.nombre) t.h[estDe(l.tipo)] = l.nombre; }
+    t.hasta = Math.max(t.hasta, h); if (l.nombre || l.proveedor) t.h[estDe(l.tipo)] = l.nombre || l.proveedor; }
   tramos.sort((a, b) => a.desde - b.desde);
   const otros = u.filter(l => !estDe(l.tipo) && !claseDe(l.tipo) && (l.nombre || l.lugar));
   const ICON = { Traslado: '🚐', Tren: '🚆', Ferry: '⛴️', Bus: '🚌', Excursión: '🎟️', Auto: '🚗', Asistencia: '🛡️' };
