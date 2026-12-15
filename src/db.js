@@ -145,7 +145,7 @@ alter table reservas add column if not exists f2 text;
 alter table reservas add column if not exists hora text;
 alter table reservas add column if not exists hora2 text;
 alter table reservas add column if not exists reservada_por text;
-update reservas set tipo=split_part(servicio,' · ',1), dia=coalesce((regexp_match(servicio,'d[ií]as? (\d+)'))[1]::int, dia), hasta=coalesce((regexp_match(servicio,'d[ií]as \d+ a (\d+)'))[1]::int, hasta) where tipo is null;
+update reservas set tipo=coalesce(tipo, split_part(servicio,' · ',1)), dia=(regexp_match(servicio,'d[ií]as? ([0-9]+)'))[1]::int, hasta=(regexp_match(servicio,'d[ií]as [0-9]+ a ([0-9]+)'))[1]::int where dia is null and servicio ~ 'd[ií]as? [0-9]';
 alter table casos add column if not exists prueba boolean; -- lead de prueba: no cuenta en los dashboards y se borra con 'Borrar las pruebas' en Ajustes
 alter table cotizaciones add column if not exists itin jsonb; -- cotización por itinerario: tramos, aéreo por clase y terrestre por estrellas (ver src/itin.js)
 alter table casos add column if not exists presu_preguntado boolean; -- el bot ya le preguntó el presupuesto aproximado (se pregunta una vez; si no sabe, se sigue igual)
