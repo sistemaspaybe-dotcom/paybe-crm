@@ -18,5 +18,5 @@ const mailOk = v => !String(v || '').trim() || /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.t
 // lo mismo en el navegador, para avisar antes de mandar el formulario
 const JS = `<script>(()=>{const norm=${normTel.toString()};
 document.querySelectorAll('input[name=whatsapp]').forEach(i=>{const chk=()=>{const r=norm(i.value);i.setCustomValidity(r.ok?'':r.error);let h=i.parentNode.querySelector('.telok');if(!h){h=document.createElement('div');h.className='telok';h.style.cssText='font-size:12px;margin-top:3px';i.after(h)}h.style.color=r.ok?'#1E6B45':'#B3261E';h.textContent=!i.value.trim()?'':r.ok?'Queda como '+r.tel+' ✓':r.error};i.addEventListener('input',chk);i.addEventListener('blur',()=>{chk();i.reportValidity()});chk()});
-document.querySelectorAll('input[name=mail]').forEach(i=>{i.type='email';i.addEventListener('input',()=>i.setCustomValidity(${mailOk.toString().replace(/'/g, '"')}(i.value)?'':'Revisá el mail: tiene que ser tipo nombre@dominio.com'))})})()</script>`;
+document.querySelectorAll('input[name=mail]').forEach(i=>{i.type='email';i.addEventListener('input',()=>i.setCustomValidity((${mailOk.toString().replace(/'/g, '"')})(i.value)?'':'Revisá el mail: tiene que ser tipo nombre@dominio.com'))})})()</script>`;
 module.exports = { normTel, mailOk, JS };
