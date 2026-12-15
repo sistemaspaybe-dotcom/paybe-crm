@@ -275,7 +275,21 @@ function cliente(it0, k, $) {
     ${inc.length ? `<h3>Qué incluye</h3><ul>${inc.map(x => `<li>${x}</li>`).join('')}</ul>` : ''}
     <h3>Opciones y precios</h3>${cards}${upg}`;
 }
+// el cotizador de Sol en modo lectura: todas las filas que cargó, con sus opciones, costos y lo que se usa
+function vista(it0, { pax = 1, $ }) {
+  const it = normalizar(it0), n = Math.max(1, +pax || 1), u = new Set(usadas(it)), pr = precios(it, n);
+  const det = l => { const c = catDe(l.tipo); return c === 'Aéreo' ? [l.tramo, CLASES[claseDe(l.tipo)]].filter(Boolean).join(' · ') : c === 'Hotel' ? estDe(l.tipo) + '★' : c === 'Traslado' ? (l.tipo === 'Traslado' ? 'Transfer' : l.tipo) : ''; };
+  const td = (x, st = '') => `<td style="padding:6px 8px;border-bottom:1px solid #F0F2F4;${st}">${x ?? ''}</td>`;
+  const fila = l => { const usa = u.has(l), gris = !usa && num(l.costo); return `<tr style="${gris ? 'color:#9AA3AD' : ''}">${l.adic ? '' : td(l.dia) + td(l.hasta && l.hasta !== l.dia ? l.hasta : '—')}${td(esc(l.adic ? (l.tipo === 'Otro' ? '' : l.tipo) : l.lugar || ''))}${l.adic ? td(esc(l.nombre || '')) : td(catDe(l.tipo)) + td(esc(det(l)))}${td(esc(l.proveedor || ''))}${td(num(l.costo) ? $(num(l.costo)) : '—', 'text-align:right')}${td(l.por === 'persona' ? 'c/u' : 'grupo')}${td(mrg(l, it) + '%', 'text-align:right')}${td(num(l.costo) ? $(Math.round(vtaDe(l, n, it))) + ' <span class=mut style="font-size:11px">pp</span>' : '—', 'text-align:right')}${td(usa ? '✓' : '', 'text-align:center')}${td(l.link ? `<a href="${esc(l.link)}" target=_blank rel=noopener>↗</a>` : '')}</tr>`; };
+  const th = cols => `<tr>${cols.map(c => `<th style="text-align:left;padding:6px 8px;border-bottom:2px solid #E1E5EA;font-size:12px;text-transform:uppercase;color:#6B7580">${c}</th>`).join('')}</tr>`;
+  const ls = (it.lineas || []).filter(l => !l.adic).sort((a, b) => a.dia - b.dia), ad = (it.lineas || []).filter(l => l.adic);
+  const tabla = (tit, filas) => filas.length ? `<table style="border-collapse:collapse;margin-top:6px"><tr><th style="text-align:left;padding:4px 10px">${tit}</th><th style="text-align:right;padding:4px 10px">Costo</th><th style="text-align:right;padding:4px 10px">Precio</th></tr>${filas.map(([nm, x]) => `<tr><td style="padding:4px 10px">${nm}</td><td style="text-align:right;padding:4px 10px">${$(Math.round(x.c))}</td><td style="text-align:right;padding:4px 10px"><b>${$(Math.round(x.p))}</b></td></tr>`).join('')}</table>` : '';
+  return `<div class=card><h2 style="margin:0 0 6px">📅 Armado por día</h2><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:14px">${th(['Día', 'Hasta', 'Destino / tramo', 'Categoría', 'Detalle', 'Proveedor', 'Costo', 'Por', 'Margen', 'Venta', 'Usar', 'Link'])}${ls.map(fila).join('') || '<tr><td colspan=12 class=mut style="padding:8px">Sin filas cargadas.</td></tr>'}</table></div>
+    ${ad.length ? `<h3 style="margin-top:14px">Adicionales</h3><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:14px">${th(['Servicio', 'Detalle', 'Proveedor', 'Costo', 'Por', 'Margen', 'Venta', 'Usar', 'Link'])}${ad.map(fila).join('')}</table></div>` : ''}
+    <p class=mut style="font-size:13px;margin-top:8px">En gris, las alternativas que no se usan (se usa la marcada con ✓ o, si no hay ninguna, la más barata).</p></div>
+    <div class=card><h2 style="margin:0 0 6px">💲 Precios por persona</h2><div class=row style="gap:30px;flex-wrap:wrap;align-items:flex-start">${tabla('Aéreo', Object.keys(CLASES).filter(x => pr.aereo[x]).map(x => [CLASES[x], pr.aereo[x]]))}${tabla('Terrestre', [...Object.keys(ESTRELLAS), 'sin'].filter(x => pr.terr[x]).map(x => [ESTRELLAS[x] || 'Terrestre', pr.terr[x]]))}</div></div>`;
+}
 // cómo se nombra la opción elegida (para el repaso y Lo que confirmó)
 const nombreEleccion = (it, pax) => { const { el } = totales(it, pax); return [el.aereo ? 'Aéreo ' + CLASES[el.aereo].toLowerCase() : '', el.est && el.est !== 'sin' ? `alojamiento ${el.est}★` : ''].filter(Boolean).join(' + '); };
 
-module.exports = { CLASES, ESTRELLAS, TIPOS, CATS, normalizar, inicial, sinPrecios, precios, eleccion, totales, items, leer, editor, script, cliente, nombreEleccion, fechaL };
+module.exports = { CLASES, ESTRELLAS, TIPOS, CATS, normalizar, inicial, sinPrecios, precios, eleccion, totales, items, leer, editor, script, cliente, vista, nombreEleccion, fechaL };

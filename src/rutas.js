@@ -214,7 +214,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
             const viejo = ['reemplazada', 'no_eligio'].includes(k.estado);
             return `<div class="row" style="justify-content:space-between;padding:12px 14px;border:2px solid ${k.estado === 'borrador' ? '#F2D79B' : '#F0E6E1'};border-radius:12px;margin-top:8px;background:#fff${viejo ? ';opacity:.6' : ''}">
             <span class=row style="gap:12px"><span style="font-size:18px;font-weight:800;color:var(--azul)">Versión ${k.version}</span><span class=chip style="background:${ESTV[1]};color:${ESTV[2]}">${ESTV[0]}</span><span><b>${dinero(k.precio_pp ?? (totales(k.items || []).precio || null), k.moneda)}</b> <span class=mut>por persona${k.valida_hasta ? ' · válida hasta ' + fecha(k.valida_hasta) : ''}${k.mandada ? ' · mandada el ' + fecha(k.mandada) + (k.mandada_por ? (k.mandada_por === 'a mano' ? ' a mano' : ' por ' + esc(k.mandada_por)) : '') : ''}</span></span></span>
-            <span class=row style="gap:6px"><a class=btn href="/cotizacion/${k.id}/propuesta">👁 Ver</a>${k.estado === 'borrador' ? `<a class="btn p" href="/destino/${d.id}/cotizar">✎ Editar</a>` : ''}</span></div>`; }).join('')}</div>` : ''}
+            <span class=row style="gap:6px"><a class=btn href="/cotizacion/${k.id}/${k.itin ? 'ver' : 'propuesta'}">👁 Ver</a>${k.estado === 'borrador' ? `<a class="btn p" href="/destino/${d.id}/cotizar">✎ Editar</a>` : ''}</span></div>`; }).join('')}</div>` : ''}
         ${d.semaforo === 'rojo' && !cerrado && c.fase === 'lead' ? `<form method=post action=/destino/${d.id}/respuesta-estandar style="margin-top:8px"><button class="p">Armar la respuesta estándar</button> <span class=mut>Explica que cuidamos la calidad y propone más presupuesto, menos días u otro destino.</span></form>` : ''}
         <div class="row" style="margin-top:10px">${boton}${!cerrado && c.fase === 'lead' ? `<form method=post action=/destino/${d.id}/descartar><button>No le interesa</button></form>` : ''}
         <details style="flex-basis:100%"><summary class=mut style="cursor:pointer">Editar datos de este destino</summary><form method=post action=/destino/${d.id} class="f" style="margin-top:8px">
@@ -822,6 +822,21 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
   };
   const textoPropuesta = (c, d, link, k, M) => reglas.completar(M.propuesta, { nombre: reglas.primerNombre(c.nombre), destino: d?.nombre || 'tu viaje', vence: k?.valida_hasta ? reglas.diaMes(k.valida_hasta) : 'la fecha que figura en la propuesta', link });
 
+  // el cotizador armado por Sol, en modo lectura (con todas las opciones), con acceso a la propuesta / PDF
+  app.get('/cotizacion/:id/ver', wrap(async (req, res) => {
+    const k = await one('select * from cotizaciones where id=$1', [req.params.id]); if (!k) return res.status(404).send('No existe');
+    if (!k.itin) return res.redirect(`/cotizacion/${k.id}/propuesta`);
+    const c = await one('select c.*, p.nombre from casos c join personas p on p.id=c.persona_id where c.id=$1', [k.caso_id]);
+    if (!c) return res.redirect(`/cotizacion/${k.id}/propuesta`);
+    const d = await one('select * from destinos where id=$1', [k.destino_id]);
+    const [ds, cots] = await Promise.all([q('select * from destinos where caso_id=$1 order by id', [c.id]), q('select * from cotizaciones where caso_id=$1 order by destino_id, version, id', [c.id])]);
+    const $ = x => dinero(x, k.moneda);
+    page(req, res, 'Cotización ' + (d?.nombre || ''), `<div class=mut>${FASES[c.fase].nombre}</div>${await tituloCaso(c)}${barraLinks(c)}${subtabs(c, ds, cots, 'p' + k.id)}
+      <div class=row style="justify-content:space-between;margin:6px 0 10px;flex-wrap:wrap;gap:8px"><h2 style="margin:0">${esc(d?.nombre || k.viaje || '')} · cotización v${k.version}${k.estado === 'borrador' ? ' <span class=chip>borrador</span>' : ''} <span class=mut style="font-size:14px;font-weight:400">${k.pax || 1} persona${(k.pax || 1) > 1 ? 's' : ''}</span></h2>
+      <span class=row style="gap:8px"><a class=btn href="/cotizacion/${k.id}/propuesta">📄 Ver propuesta / PDF</a>${k.estado === 'borrador' && d ? `<a class="btn p" href="/destino/${d.id}/cotizar">✎ Editar</a>` : ''}</span></div>
+      ${require('./itin').vista(k.itin, { pax: k.pax || 1, $ })}`);
+  }));
+
   // la propuesta como subpestaña dentro del CRM (se ve tal cual la ve el cliente)
   app.get('/cotizacion/:id/propuesta', wrap(async (req, res) => {
     let k = await one('select * from cotizaciones where id=$1', [req.params.id]); if (!k) return res.status(404).send('No existe');
@@ -849,7 +864,7 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
       ${borrador ? `<form method=post action=/cotizacion/${k.id}/mandar class=row style="margin-top:10px;gap:8px;align-items:center"><input type=hidden name=como value=manual><span class=mut>¿La mandaste por WhatsApp, Instagram, mail o el PDF desde afuera?</span><button>Ya la mandé → Esperando respuesta</button></form>` : `<p style="margin-top:8px"><b>✓ Esta versión ya se mandó${k.mandada ? ' el ' + fecha(k.mandada) : ''}${k.mandada_por ? (k.mandada_por === 'a mano' ? ' a mano' : ' por ' + esc(k.mandada_por)) : ''}.</b> <span class=mut>Si la volvés a mandar, queda registrado.</span></p>`}</div>`;
     page(req, res, 'Propuesta ' + (d?.nombre || ''), `<div class=mut>${FASES[c.fase].nombre}</div>${await tituloCaso(c)}${barraLinks(c)}${subtabs(c, ds, cots, 'p' + k.id)}
       <div class="row" style="justify-content:space-between;margin:6px 0 10px"><h2 style="margin:0">${esc(d?.nombre || k.viaje || '')} · propuesta v${k.version}${k.estado === 'borrador' ? ' <span class=chip>borrador</span>' : ''}</h2>
-      <span class=row>${k.estado === 'borrador' && d ? `<a class="btn p" href="/destino/${d.id}/cotizar">✎ Seguir editando</a>` : ''}<a class=btn href="/c/${k.token}" target=_blank rel=noopener>Abrir aparte ↗</a></span></div>
+      <span class=row>${k.itin ? `<a class=btn href="/cotizacion/${k.id}/ver">📅 Ver cotizador</a>` : ''}${k.estado === 'borrador' && d ? `<a class="btn p" href="/destino/${d.id}/cotizar">✎ Seguir editando</a>` : ''}<a class=btn href="/c/${k.token}" target=_blank rel=noopener>Abrir aparte ↗</a></span></div>
       ${envio}
       <iframe src="/c/${k.token}" style="width:100%;height:calc(100vh - 120px);min-height:700px;border:2px solid #F0E6E1;border-radius:14px;background:#fff"></iframe>`);
   }));
