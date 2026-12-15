@@ -185,10 +185,10 @@ function script(sale, noches) {
   function otraFila(){const fs=filas(),ult=fs[fs.length-1],nu=filaNueva(ult);nu.querySelector('.hasta').value='';nu.querySelector('.cat').value='Excursión';nu.querySelector('.por').value='persona';nu.querySelector('.mg').value=20;agregar(nu);nu.querySelector('.lugar').focus();calc()}
   // un día más en los mismos hoteles: los hoteles que llegan hasta el último día suman una noche
   function mismosHoteles(){const D=ultimoDia(),hs=filas().filter(t=>esH(t)&&hI(t)===D);if(!hs.length)return otroLugar();hs.forEach(t=>t.querySelector('.hasta').value=D+1);calc()}
-  // un día más en otro lugar: el traslado y los hoteles 3, 4 y 5 estrellas de ese lugar
+  // un día más en otro lugar: el traslado para llegar y un hotel ahí (de la misma categoría que el anterior)
   function otroLugar(){const D=ultimoDia(),N=D+1,ant=filas().filter(esH).sort((a,b)=>hI(b)-hI(a))[0],de=ant?ant.querySelector('.lugar').value:'';
     const tr=filaNueva(null);tr.querySelector('.dia').value=N;tr.querySelector('.cat').value='Traslado';tr.querySelector('.lugar').value=de?de+' – ':'';tr.querySelector('.mg').value=20;agregar(tr);
-    ['3★','4★','5★'].forEach(e=>{const h=filaNueva(null);h.querySelector('.dia').value=N;h.querySelector('.cat').value='Hotel';h.querySelector('.det').dataset.v=e;h.querySelector('.mg').value=20;agregar(h)});
+    const h=filaNueva(null);h.querySelector('.dia').value=N;h.querySelector('.cat').value='Hotel';h.querySelector('.det').dataset.v=ant?ant.querySelector('.det').value:'4★';h.querySelector('.mg').value=20;agregar(h);
     tr.querySelector('.lugar').focus();calc()}
   function otroAdicional(){const tmp=document.createElement('tbody');tmp.innerHTML=document.getElementById('tpl-ad').innerHTML.replaceAll('NN',nLn++);document.querySelector('#adic tbody').appendChild(tmp.firstElementChild);calc()}
   function validez(n){const x=new Date();x.setDate(x.getDate()+n);valida.value=x.toLocaleDateString('en-CA')}
