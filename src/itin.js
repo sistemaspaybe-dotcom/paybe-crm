@@ -258,15 +258,22 @@ function cliente(it0, k, $) {
   if (exc.length) inc.push(`🎟️ Excursiones: ${exc.map(esc).join(', ')}`);
   for (const l of u.filter(l => l.adic)) inc.push(`✔️ ${esc(l.tipo === 'Otro' ? l.nombre || 'Otro' : l.tipo)}`);
   for (const x of String(it.extras || '').split('\n').map(x => x.trim()).filter(Boolean)) inc.push('✔️ ' + esc(x));
-  const el = eleccion(it, pr), ej = pr.aereo[el.aereo] && pr.terr[el.est] ? `Por ejemplo, ${CLASES[el.aereo].toLowerCase()} + ${el.est === 'sin' ? 'terrestre' : el.est + '★'}: <b>${$(Math.round(pr.aereo[el.aereo].p + pr.terr[el.est].p))}</b> por persona.` : '';
-  const tabla = (tit, filas) => filas.length ? `<table style="width:100%;border-collapse:collapse;margin-top:10px"><tr><th style="text-align:left;padding:6px 8px;border-bottom:2px solid #E1E5EA">${tit}</th><th style="text-align:right;padding:6px 8px;border-bottom:2px solid #E1E5EA">Precio</th></tr>${filas.map(([nm, p]) => `<tr><td style="padding:6px 8px;border-bottom:1px solid #F0F2F4">${nm}</td><td style="text-align:right;padding:6px 8px;border-bottom:1px solid #F0F2F4"><b>${$(Math.round(p))}</b></td></tr>`).join('')}</table>` : '';
+  // precios pensados para el cliente: una tarjeta por opción con el total (por persona y para todo el grupo),
+  // con el vuelo más económico; las otras clases de vuelo van abajo como "cuánto suma"
+  const pax = Math.max(1, +k.pax || 1), R = x => Math.round(x);
+  const clases = Object.keys(CLASES).filter(x => pr.aereo[x]), ests = [...Object.keys(ESTRELLAS), 'sin'].filter(x => pr.terr[x]);
+  const base = clases[0], pa = base ? pr.aereo[base].p : 0;
+  const total = pp => `<div style="font-size:22px;font-weight:700;margin-top:4px">${$(R(pp))} <span style="font-size:14px;font-weight:400">por persona</span></div>${pax > 1 ? `<div style="margin-top:2px">Total para ${pax} personas: <b>${$(R(pp * pax))}</b></div>` : ''}`;
+  const card = (tit, sub, pp) => `<div style="border:1px solid #E1E5EA;border-radius:12px;padding:12px 14px;margin-top:10px"><div style="font-weight:600">${tit}</div>${sub ? `<div class=mut style="font-size:13px">${sub}</div>` : ''}${total(pp)}</div>`;
+  const vuelo = base ? `con vuelo en ${CLASES[base].toLowerCase()}` : '';
+  const cards = ests.length
+    ? ests.map((e, i) => card(e === 'sin' ? 'Paquete' : `Opción ${i + 1}: hoteles ${e}★`, [vuelo, 'todo lo que figura en "Qué incluye"'].filter(Boolean).join(' · '), pa + pr.terr[e].p)).join('')
+    : clases.map(c => card(`Vuelo en ${CLASES[c].toLowerCase()}`, '', pr.aereo[c].p)).join('');
+  const upg = ests.length && clases.length > 1 ? `<h3>¿Querés volar en otra clase?</h3><p class=mut style="margin-top:-4px">A cualquiera de las opciones de arriba se le suma:</p><table style="width:100%;border-collapse:collapse">${clases.slice(1).map(c => { const d = pr.aereo[c].p - pa; return `<tr><td style="padding:6px 8px;border-bottom:1px solid #F0F2F4">${CLASES[c]}</td><td style="text-align:right;padding:6px 8px;border-bottom:1px solid #F0F2F4"><b>+ ${$(R(d))}</b> por persona${pax > 1 ? ` <span class=mut>(+ ${$(R(d * pax))} en total)</span>` : ''}</td></tr>`; }).join('')}</table>` : '';
   void sale;
   return `${recorrido ? `<h3>Recorrido</h3><p>${recorrido}</p>` : ''}
     ${inc.length ? `<h3>Qué incluye</h3><ul>${inc.map(x => `<li>${x}</li>`).join('')}</ul>` : ''}
-    <h3>Precios por persona</h3>
-    ${tabla('Aéreo por persona', Object.keys(CLASES).filter(x => pr.aereo[x]).map(x => [CLASES[x], pr.aereo[x].p]))}
-    ${tabla('Paquete terrestre por persona', [...Object.keys(ESTRELLAS), 'sin'].filter(x => pr.terr[x]).map(x => [ESTRELLAS[x] || 'Paquete terrestre', pr.terr[x].p]))}
-    ${Object.keys(pr.aereo).length && Object.keys(pr.terr).length ? `<p style="margin-top:10px">El precio final por persona es el aéreo que elijas más el paquete terrestre. ${ej}</p>` : ''}`;
+    <h3>Opciones y precios</h3>${cards}${upg}`;
 }
 // cómo se nombra la opción elegida (para el repaso y Lo que confirmó)
 const nombreEleccion = (it, pax) => { const { el } = totales(it, pax); return [el.aereo ? 'Aéreo ' + CLASES[el.aereo].toLowerCase() : '', el.est && el.est !== 'sin' ? `alojamiento ${el.est}★` : ''].filter(Boolean).join(' + '); };
