@@ -84,12 +84,17 @@ function layout(titulo, body, { quien, activo } = {}) {
   return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(titulo)} · Paybe</title>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&family=Newsreader:wght@400;500&display=swap" rel="stylesheet"><style>${CSS}</style></head><body>
 ${process.env.STAGING === 'true' ? '<div style="background:#8A5A00;color:#fff;text-align:center;font-weight:700;padding:6px">STAGING · entorno de prueba: nada de esto le llega a clientes</div>' : ''}<nav><a href="/" style="display:flex;align-items:center;gap:8px;padding:0"><img src="/logo.png" alt="" style="height:38px" onerror="this.remove()"></a>${tabs.map(([h, t]) => `<a href="${h}" class="${activo === h ? 'on' : ''}">${t}</a>`).join('')}<span class="sp"></span><a class="btn p" href="/nuevo">+ Agregar lead</a><span class="mut">${esc(quien || '')} · <a href="/salir">salir</a></span></nav>
-<main>${body}</main></body></html>`;
+<main>${body}</main>${FECHAS_JS}</body></html>`;
 }
 const chipFase = f => `<span class="chip ${{ oportunidad: 'op', venta: 've', baja: 'ba' }[f] || ''}">`;
 // fecha de un campo "date" (nacimiento, vencimiento): sin corrimiento de zona horaria y con año
 const fechaDia = d => d ? new Date(String(d.toISOString?.().slice(0, 10) || d).slice(0, 10) + 'T12:00:00Z').toLocaleDateString('es-AR', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '';
 // de dónde viene: el canal del último mensaje, o el origen con que se cargó
+// fechas en pares (desde/hasta, sale/vuelve): la de fin no puede ser antes que la de inicio, ni la de inicio antes de hoy
+const FECHAS_JS = `<script>(()=>{const par=n=>n==='desde'?'hasta':n==='sale'?'vuelve':/_vdesde$/.test(n)?n.replace(/_vdesde$/,'_vhasta'):/_desde$/.test(n)?n.replace(/_desde$/,'_hasta'):null;
+const hoy=new Date().toLocaleDateString('en-CA',{timeZone:'America/Argentina/Buenos_Aires'});
+const ajustar=(a,cambio)=>{const n=par(a.name||'');if(!n)return;const b=a.form&&a.form.querySelector('input[type=date][name="'+n+'"]');if(!b)return;if(!a.min&&(!a.value||a.value>=hoy))a.min=hoy;const m=a.value||a.min||'';if(cambio&&b.value&&m&&b.value<m)b.value='';if(!b.value||!m||b.value>=m)b.min=m};
+document.querySelectorAll('input[type=date]').forEach(a=>ajustar(a));document.addEventListener('change',e=>{if(e.target.matches&&e.target.matches('input[type=date]'))ajustar(e.target,true)})})()</script>`;
 const CANALES = { instagram: ['Instagram', '#C13584', '#FCE8F3'], whatsapp: ['WhatsApp', '#128C4B', '#E3F6EA'], mail: ['Mail', '#2B5C8A', '#E3EEF7'], oficina: ['Oficina', '#8A5A00', '#FFF3D6'], otro: ['Cargado a mano', '#5A6670', '#F1F1F1'] };
 const canalDeCaso = c => { const x = String(c.u_canal || c.origen || '').toLowerCase(); return x.includes('insta') ? 'instagram' : x.includes('whats') ? 'whatsapp' : x.includes('mail') ? 'mail' : /oficina|tel/.test(x) ? 'oficina' : 'otro'; };
 const LOGOS = {
