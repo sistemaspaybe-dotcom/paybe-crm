@@ -188,13 +188,51 @@ module.exports = function (app, { wrap, page, log, hace }) {
     // qué contestó a la cotización
     const mandadas = cots.filter(k => k.estado === 'mandada');
     const nombreDest = id => ds.find(d => d.id === id)?.nombre || 'Cotización';
-    const respuesta = c.fase === 'lead' && c.etapa === 'esperando' && mandadas.length ? `<div class="card" style="border:2px solid var(--coral)"><h2>¿Qué contestó?</h2>
-      <div class="grid" style="margin-top:8px">
-      <form method=post action=/caso/${c.id}/respuesta><input type=hidden name=tipo value=si><label>Dijo que sí</label><select name=cotizacion>${mandadas.map(k => `<option value=${k.id}>${esc(nombreDest(k.destino_id))} · v${k.version} · ${dinero(k.precio_pp, k.moneda)} pp</option>`).join('')}</select><p class=row style="gap:6px"><button class="g">✓ Dijo que sí → Convertir</button><button name=tipo value=repaso>📋 Mandarle el repaso para confirmar</button></p></form>
-      <form method=post action=/caso/${c.id}/respuesta><input type=hidden name=tipo value=recotizar><label>Dijo que sí, pero cambió el precio</label><select name=cotizacion>${mandadas.map(k => `<option value=${k.id}>${esc(nombreDest(k.destino_id))} · v${k.version}</option>`).join('')}</select><p><button>↻ Recotizar con la tarifa nueva</button></p></form>
-      <form method=post action=/caso/${c.id}/respuesta><input type=hidden name=tipo value=ajustes><label>Pide ajustes</label><select name=cotizacion>${mandadas.map(k => `<option value=${k.id}>${esc(nombreDest(k.destino_id))} · v${k.version}</option>`).join('')}</select><p><button>✎ Pide ajustes → nueva versión</button></p></form>
-      <form method=post action=/caso/${c.id}/baja><label>No le interesa</label><select name=motivo onchange="this.form.otro.style.display=this.value==='Otro'?'':'none';this.form.otro.required=this.value==='Otro'">${MOTIVOS.map(m => `<option>${m}</option>`).join('')}</select><input name=otro placeholder="Escribí por qué" style="display:none;margin-top:6px"><p><button>✕ No va → Perdido</button></p></form>
-      </div><p class=mut>Si contesta algo como "lo vamos a pensar", no toques nada: sigue en Esperando respuesta con el seguimiento.</p></div>` : '';
+    const respuesta = c.fase === 'lead' && ['esperando', 'recotizar'].includes(c.etapa) && mandadas.length ? (() => {
+      const IT = require('./itin'), nom = reglas.primerNombre(c.nombre) || 'el cliente';
+      const ks = [...mandadas].reverse(); // la última primero
+      const panel = k => {
+        const pax = Math.max(1, k.pax || 1), $ = x => dinero(Math.round(x), k.moneda);
+        let elegir;
+        if (k.itin) {
+          const pr = IT.precios(k.itin, pax), el = IT.eleccion(k.itin, pr), cl = Object.keys(IT.CLASES).filter(x => pr.aereo[x]), es = [...Object.keys(IT.ESTRELLAS), 'sin'].filter(x => pr.terr[x]);
+          const A = Object.fromEntries(cl.map(x => [x, pr.aereo[x].p])), T = Object.fromEntries(es.map(x => [x, pr.terr[x].p]));
+          elegir = `<input type=hidden name=el_aereo value="${el.aereo || 'none'}"><input type=hidden name=el_est value="${el.est || ''}">
+            ${es.length ? `<div class=ct-l>¿Qué opción eligió?</div><div class=ct-ops>${es.map((e, i) => `<button type=button class="ct-op${el.est === e ? ' on' : ''}" data-est=${e}><b>${e === 'sin' ? 'Paquete' : `Opción ${i + 1} · Hoteles ${e}★`}</b><span class=ct-pp></span><span class="ct-tot mut"></span></button>`).join('')}</div>` : ''}
+            ${cl.length > 1 ? `<div class=ct-l>¿Y el vuelo?</div><div class=ct-ops>${cl.map(x => `<button type=button class="ct-op ct-av${el.aereo === x ? ' on' : ''}" data-a=${x}><b>${IT.CLASES[x]}</b><span class=mut>${x === cl[0] ? 'incluido' : '+ ' + $(A[x] - A[cl[0]]) + ' por persona'}</span></button>`).join('')}</div>` : ''}
+            <div class=ct-fin>Total: <b class=ct-fpp></b> por persona${pax > 1 ? ` · <b class=ct-ftot></b> para ${pax} personas` : ''}</div>
+            <script type=application/json class=ct-data>${JSON.stringify({ A, T, pax, cur: k.moneda || 'USD' })}</script>`;
+        } else elegir = `<div class=ct-fin>Total: <b>${dinero(k.precio_pp, k.moneda)}</b> por persona</div>`;
+        return `<div class=ct-k data-k=${k.id}${k === ks[0] ? '' : ' hidden'}>
+          <div class=ct-p data-p=si hidden><form method=post action=/cotizacion/${k.id}/elegida>${elegir}
+            <div class=row style="gap:8px;margin-top:12px;flex-wrap:wrap"><button name=accion value=convertir class=g>✓ Confirmar → pasar a Oportunidad</button><button name=accion value=repaso>📋 Antes, mandarle el repaso para que confirme</button></div></form></div>
+          <div class=ct-p data-p=cambios hidden><form method=post action=/caso/${c.id}/contesto><input type=hidden name=cotizacion value=${k.id}>
+            <div class=ct-l>¿Qué quiere cambiar?</div><textarea name=nota rows=2 placeholder="Ej: hoteles 4★ en Roma y 3★ en Florencia, o cambió la tarifa del vuelo"></textarea>
+            <p><button class=p>🔁 Recotizar → versión ${cots.filter(x => x.destino_id === k.destino_id).length + 1}</button> <span class=mut style="font-size:13px">Copia la v${k.version} con todo cargado y abre el cotizador para ajustarla.</span></p></form></div>
+        </div>`;
+      };
+      return `<style>.ct-big{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}.ct-big button{flex:1;min-width:170px;padding:14px;font-size:16px;font-weight:700;border-radius:12px}.ct-big button.on{outline:3px solid var(--azul)}
+        .ct-l{font-weight:700;margin:14px 0 6px}.ct-ops{display:flex;gap:8px;flex-wrap:wrap}.ct-op{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:10px 14px;border:2px solid #E1E5EA;border-radius:12px;background:#fff;text-align:left;min-width:170px}.ct-op.on{border-color:var(--verde);background:#EEF7F1}.ct-op .ct-pp{font-size:17px;font-weight:700}
+        .ct-fin{margin-top:12px;padding:10px 12px;background:#F4F7FA;border-radius:10px;font-size:15px}</style>
+      <div class=card id=contesto style="border:2px solid var(--coral)"><h2 style="margin:0">¿Qué contestó ${esc(nom)}?</h2>
+        ${ks.length > 1 ? `<div class=row style="gap:8px;margin-top:8px"><span class=mut>Sobre la propuesta:</span><select id=ct-sel style="width:auto">${ks.map(k => `<option value=${k.id}>${esc(nombreDest(k.destino_id))} · v${k.version}</option>`).join('')}</select></div>` : `<div class=mut style="margin-top:4px">Sobre la propuesta ${esc(nombreDest(ks[0].destino_id))} · v${ks[0].version}</div>`}
+        <div class=ct-big><button type=button data-t=si>✅ Quiere avanzar</button><button type=button data-t=cambios>✏️ Quiere cambios</button><button type=button data-t=no>❌ No le interesa</button></div>
+        ${ks.map(panel).join('')}
+        <div class=ct-p data-p=no hidden><form method=post action=/caso/${c.id}/baja><div class=ct-l>¿Por qué?</div><div class=row style="gap:8px;flex-wrap:wrap">${MOTIVOS.filter(m => m !== 'Otro').map(m => `<button name=motivo value="${esc(m)}">${esc(m)}</button>`).join('')}<span class=row style="gap:6px"><input name=otro placeholder="Otro: escribí por qué" style="min-width:180px"><button name=motivo value=Otro onclick="const i=this.form.otro;if(!i.value.trim()){i.focus();return false}">Otro</button></span></div><p class=mut style="font-size:13px">Pasa a Perdido.</p></form></div>
+        <p class=mut style="font-size:13px;margin:10px 0 0">¿Todavía no contestó o dijo "lo pensamos"? No toques nada: sigue el seguimiento automático.</p></div>
+      <script>(()=>{const box=document.getElementById('contesto');let t=null;
+        const K=()=>box.querySelector('.ct-k:not([hidden])');
+        const show=()=>{box.querySelectorAll('.ct-big button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));box.querySelectorAll('.ct-p').forEach(p=>p.hidden=!(p.dataset.p===t&&(p.dataset.p==='no'||p.closest('.ct-k')===K())))};
+        box.querySelectorAll('.ct-big button').forEach(b=>b.onclick=()=>{t=b.dataset.t;show()});
+        const sel=document.getElementById('ct-sel');if(sel)sel.onchange=()=>{box.querySelectorAll('.ct-k').forEach(k=>k.hidden=k.dataset.k!==sel.value);show()};
+        box.querySelectorAll('.ct-k').forEach(k=>{const dj=k.querySelector('.ct-data');if(!dj)return;const D=JSON.parse(dj.textContent),f=k.querySelector('form'),m=x=>D.cur+' '+Math.round(x).toLocaleString('es-AR');
+          const calc=()=>{const a=f.el_aereo.value,e=f.el_est.value,pa=D.A[a]||0;
+            k.querySelectorAll('[data-est]').forEach(b=>{const pp=pa+(D.T[b.dataset.est]||0);b.querySelector('.ct-pp').textContent=m(pp)+' por persona';b.querySelector('.ct-tot').textContent=D.pax>1?m(pp*D.pax)+' en total':'';b.classList.toggle('on',b.dataset.est===e)});
+            k.querySelectorAll('[data-a]').forEach(b=>b.classList.toggle('on',b.dataset.a===a));
+            const pp=pa+(D.T[e]||0);k.querySelector('.ct-fpp').textContent=m(pp);const ft=k.querySelector('.ct-ftot');if(ft)ft.textContent=m(pp*D.pax)};
+          k.querySelectorAll('[data-est]').forEach(b=>b.onclick=()=>{f.el_est.value=b.dataset.est;calc()});
+          k.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{f.el_aereo.value=b.dataset.a;calc()});calc()});})()</script>`;
+    })() : '';
 
     // destinos
     const cotsDe = id => cots.filter(k => k.destino_id === id);
@@ -384,7 +422,7 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
     // 🎯 qué opción eligió: con la propuesta mandada (o pidiendo cambios), se marca cuál eligió de las cotizaciones y,
     // si la cotización tiene opciones (clase de aéreo, estrellas), cuál de ellas. Con eso se arma la seña y después se reserva
     const mandadasEl = cots.filter(x => x.estado === 'mandada');
-    const eleccionHtml = c.fase !== 'lead' || !mandadasEl.length || !['esperando', 'recotizar'].includes(c.etapa) ? '' : (() => {
+    const eleccionHtml = true || c.fase !== 'lead' || !mandadasEl.length || !['esperando', 'recotizar'].includes(c.etapa) ? '' : (() => {
       const IT = require('./itin');
       return `<div class=card id=eligio style="border:2px solid #CFE3D6"><h2 style="margin:0">🎯 ¿Qué opción eligió?</h2><p class=mut style="margin:4px 0 0;font-size:13px">Si mandaron varias opciones, marcá cuál eligió. Con esa se calculan la seña y el total, y es la que después se reserva.</p>
         ${mandadasEl.map(x => { const d0 = ds.find(y => y.id === x.destino_id), pr = x.itin ? IT.precios(x.itin, x.pax || 1) : null, el = pr ? IT.eleccion(x.itin, pr) : null;
@@ -478,7 +516,8 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
       const cerrado = ['no_eligio', 'descartado'].includes(d.estado), iE = CAMINO_DESTINO.indexOf(d.estado);
       const mandadas = cots.filter(k => k.destino_id === d.id && k.estado === 'mandada');
       const camino = `<div class="bar">${CAMINO_DESTINO.map((e, i) => `<div class="${cerrado ? '' : i < iE ? 'ok' : i === iE ? 'now' : ''}">${['semaforo', 'cotizando', 'cotizado', 'recotizar'].includes(e) && e !== d.estado && !cerrado && c.fase === 'lead' ? `<form method=post action=/destino/${d.id}/estado style="margin:0"><input type=hidden name=estado value=${e}><button class=et title="Pasar a ${esc(ESTADOS_DESTINO[e])}">${esc(ESTADOS_DESTINO[e])}</button></form>` : esc(ESTADOS_DESTINO[e].replace(' ✓', '')) + (i < iE && !cerrado ? ' ✓' : '')}</div>`).join('')}<div class="perd${cerrado ? ' now' : ''}">${cerrado ? '✕ No le interesa' : c.fase === 'lead' ? `<form method=post action=/destino/${d.id}/descartar style="margin:0" onsubmit="return confirm('¿Este destino no le interesa?')"><button class=et>✕ No le interesa</button></form>` : '✕ No le interesa'}</div></div>`;
-      const contesto = mandadas.length && c.fase === 'lead' && !cerrado ? `<div class="card" style="border:2px solid var(--coral)"><h2>¿Qué contestó sobre ${esc(d.nombre)}?</h2><div class=row style="gap:8px;margin-top:8px;flex-wrap:wrap">${mandadas.map(k => `<form method=post action=/caso/${c.id}/respuesta class=row style="gap:6px"><input type=hidden name=cotizacion value=${k.id}><button name=tipo value=repaso>📋 Mandarle el repaso para confirmar</button><button name=tipo value=si class="g">✓ Dijo que sí a la v${k.version} → Convertir</button><button name=tipo value=ajustes>✎ Pide ajustes</button><button name=tipo value=recotizar>↻ Cambió el precio: recotizar</button></form>`).join('')}</div></div>` : '';
+      const contesto = mandadas.length && c.fase === 'lead' && !cerrado && ['esperando', 'recotizar'].includes(c.etapa) ? `<div class=aviso><span>¿Ya contestó sobre la propuesta? Se carga en la ficha.</span><a class="btn p" href="/caso/${c.id}#contesto">Cargar qué contestó</a></div>` : '';
+      const contestoViejo = mandadas.length && c.fase === 'lead' && !cerrado ? `<div class="card" style="border:2px solid var(--coral)"><h2>¿Qué contestó sobre ${esc(d.nombre)}?</h2><div class=row style="gap:8px;margin-top:8px;flex-wrap:wrap">${mandadas.map(k => `<form method=post action=/caso/${c.id}/respuesta class=row style="gap:6px"><input type=hidden name=cotizacion value=${k.id}><button name=tipo value=repaso>📋 Mandarle el repaso para confirmar</button><button name=tipo value=si class="g">✓ Dijo que sí a la v${k.version} → Convertir</button><button name=tipo value=ajustes>✎ Pide ajustes</button><button name=tipo value=recotizar>↻ Cambió el precio: recotizar</button></form>`).join('')}</div></div>` : '';
       return page(req, res, d.nombre + ' · ' + c.nombre, `<div class="row" style="justify-content:space-between"><div><div class=mut>${FASES[c.fase].nombre} · ${esc(FASES[c.fase].etapas[c.etapa] || '')}</div>${await tituloCaso(c)}</div><div class="row">${igBtn}${wa}<a class="btn" href="/persona/${c.persona_id}">Ver persona</a></div></div>
         ${subtabs(c, ds, cots, 'dest' + d.id)}
         <div class=row style="justify-content:space-between;margin-top:4px"><h2 style="margin:0;font-size:24px">✈️ ${esc(d.nombre)}</h2><span class="chip ${d.estado === 'eligio' ? 've' : cerrado ? '' : 'op'}" style="font-size:14px">${esc(ESTADOS_DESTINO[d.estado] || d.estado)}</span></div>
@@ -824,16 +863,28 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
   const textoPropuesta = (c, d, link, k, M) => reglas.completar(M.propuesta, { nombre: reglas.primerNombre(c.nombre), destino: d?.nombre || 'tu viaje', vence: k?.valida_hasta ? reglas.diaMes(k.valida_hasta) : 'la fecha que figura en la propuesta', link });
 
   // recotizar: copia la versión (con precios) como una versión nueva en armado
-  app.post('/cotizacion/:id/nueva-version', wrap(async (req, res) => {
-    const k = await one('select * from cotizaciones where id=$1', [req.params.id]); if (!k || !k.destino_id) return res.status(404).send('No existe');
+  // copia la versión (con precios) como una versión nueva en armado
+  async function nuevaVersion(k, quien, nota) {
     const ver = (await one('select coalesce(max(version),0)+1 v from cotizaciones where destino_id=$1', [k.destino_id])).v;
     await q(`update cotizaciones set estado='reemplazada' where destino_id=$1 and estado='borrador'`, [k.destino_id]);
-    await q(`insert into cotizaciones(caso_id,destino_id,viaje,viaja,cuantos,version,estado,items,sena_pct,no_incluye,base_id,inicio,quien,valida_hasta,moneda,precio_pp,costo_pp,sale,vuelve,pax,itin,detalle,margen)
-      select caso_id,destino_id,viaje,viaja,cuantos,$2,'borrador',items,sena_pct,no_incluye,id,now(),$3,current_date + 3,moneda,precio_pp,costo_pp,sale,vuelve,pax,itin,detalle,margen from cotizaciones where id=$1`, [k.id, ver, req.session.quien]);
+    await q(`insert into cotizaciones(caso_id,destino_id,viaje,viaja,cuantos,version,estado,items,sena_pct,no_incluye,base_id,inicio,quien,valida_hasta,moneda,precio_pp,costo_pp,sale,vuelve,pax,itin,detalle,margen,cambio)
+      select caso_id,destino_id,viaje,viaja,cuantos,$2,'borrador',items,sena_pct,no_incluye,id,now(),$3,current_date + 3,moneda,precio_pp,costo_pp,sale,vuelve,pax,itin,detalle,margen,$4 from cotizaciones where id=$1`, [k.id, ver, quien, nota || null]);
     await q(`update destinos set estado='cotizando' where id=$1`, [k.destino_id]);
     const c = await one('select * from casos where id=$1', [k.caso_id]);
-    if (c?.fase === 'lead') await q(`update casos set etapa='cotizando', cotizando_por=$1, cotizando_desde=now(), actualizado=now() where id=$2`, [req.session.quien, c.id]);
-    await log(k.caso_id, req.session.quien, `Recotiza ${k.viaje || ''}: versión ${ver} a partir de la v${k.version}.`);
+    if (c?.fase === 'lead') await q(`update casos set etapa='cotizando', cotizando_por=$1, cotizando_desde=now(), prop_paso=null, prop_destino=null, prop_accion=null, actualizado=now() where id=$2`, [quien, c.id]);
+    await log(k.caso_id, quien, `Recotiza ${k.viaje || ''}: versión ${ver} a partir de la v${k.version}.${nota ? '\nQuiere cambiar: ' + nota : ''}`);
+    if (nota) await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [k.caso_id, `Recotizar ${k.viaje || ''}: ${nota}`.slice(0, 500)]);
+  }
+  app.post('/cotizacion/:id/nueva-version', wrap(async (req, res) => {
+    const k = await one('select * from cotizaciones where id=$1', [req.params.id]); if (!k || !k.destino_id) return res.status(404).send('No existe');
+    await nuevaVersion(k, req.session.quien);
+    res.redirect(`/destino/${k.destino_id}/cotizar`);
+  }));
+  // "Quiere cambios" desde la ficha
+  app.post('/caso/:id/contesto', wrap(async (req, res) => {
+    const k = await one('select * from cotizaciones where id=$1 and caso_id=$2', [req.body.cotizacion, req.params.id]); if (!k) return res.redirect('/caso/' + req.params.id);
+    const nota = String(req.body.nota || '').trim().slice(0, 400);
+    await nuevaVersion(k, req.session.quien, nota);
     res.redirect(`/destino/${k.destino_id}/cotizar`);
   }));
 
@@ -876,7 +927,7 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
     const envio = `<div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">${borrador ? 'Mandársela' : 'Volver a mandársela'}</h2>${chat ? `<span class=mut>Escribió por ${chat.nombre}${chat.puede ? '' : ` hace más de ${chat.canal === 'instagram' ? '7 días' : '24 h'} (no se puede mandar desde el CRM)`}</span>` : ''}</div>
       <div class=row style="margin-top:10px;gap:8px;flex-wrap:wrap">${opciones}</div>
       ${!wa || !ig || !c.mail ? `<p class=mut style="margin-top:8px">${!wa && !ig && !c.mail ? 'Este lead no tiene WhatsApp, Instagram ni mail cargados' : 'Falta cargar ' + [!wa && 'WhatsApp', !ig && 'Instagram', !c.mail && 'mail'].filter(Boolean).join(', ')}: <a href="/persona/${c.persona_id}">cargalos en la persona</a> y aparece el botón para mandarlo por ahí.</p>` : ''}
-      ${borrador ? `<form method=post action=/cotizacion/${k.id}/mandar class=row style="margin-top:10px;gap:8px;align-items:center"><input type=hidden name=como value=manual><span class=mut>¿La mandaste por WhatsApp, Instagram, mail o el PDF desde afuera?</span><button>Ya la mandé → Esperando respuesta</button></form>` : `<p style="margin-top:8px"><b>✓ Esta versión ya se mandó${k.mandada ? ' el ' + fecha(k.mandada) : ''}${k.mandada_por ? (k.mandada_por === 'a mano' ? ' a mano' : ' por ' + esc(k.mandada_por)) : ''}.</b> <span class=mut>Si la volvés a mandar, queda registrado.</span></p>`}</div>`;
+      ${borrador ? `<p class=mut style="margin-top:8px;font-size:13px">Cuando la mandás por cualquiera de estos botones (o copiás el mensaje o descargás el PDF), queda como mandada y el lead pasa a Esperando respuesta.</p><script>document.currentScript.closest('.card').querySelectorAll('a.btn,button[type=button]').forEach(b=>b.addEventListener('click',()=>{fetch('/cotizacion/${k.id}/mandar',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'como=manual',keepalive:true}).then(()=>setTimeout(()=>location.reload(),1500))}))</script>` : `<p style="margin-top:8px"><b>✓ Esta versión ya se mandó${k.mandada ? ' el ' + fecha(k.mandada) : ''}${k.mandada_por ? (k.mandada_por === 'a mano' ? ' a mano' : ' por ' + esc(k.mandada_por)) : ''}.</b> <span class=mut>Si la volvés a mandar, queda registrado.</span></p>`}</div>`;
     page(req, res, 'Propuesta ' + (d?.nombre || ''), `<div class=mut>${FASES[c.fase].nombre}</div>${await tituloCaso(c)}${barraLinks(c)}${subtabs(c, ds, cots, 'p' + k.id)}
       <div class="row" style="justify-content:space-between;margin:6px 0 10px"><h2 style="margin:0">${esc(d?.nombre || k.viaje || '')} · propuesta v${k.version}${k.estado === 'borrador' ? ' <span class=chip>borrador</span>' : ''}</h2>
       <span class=row>${k.itin ? `<a class=btn href="/cotizacion/${k.id}/ver">📅 Ver cotizador</a>` : ''}${k.estado === 'borrador' && d ? `<a class="btn p" href="/destino/${d.id}/cotizar">✎ Seguir editando</a>` : ''}<a class=btn href="/c/${k.token}" target=_blank rel=noopener>Abrir aparte ↗</a></span></div>
@@ -1013,6 +1064,7 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
       k = await one('update cotizaciones set itin=$1, items=$2, costo_pp=$3, precio_pp=$4, margen=$5 where id=$6 returning *', [JSON.stringify(it), JSON.stringify(IT.items(it, k.pax || 1)), t.costo, t.precio, t.pct, k.id]);
       await log(k.caso_id, req.session.quien, `Eligió: ${IT.nombreEleccion(it, k.pax || 1) || 'la propuesta'} · ${dinero(t.precio, k.moneda)} por persona.`); }
     if (req.body.accion === 'convertir') await require('./respuestas').convertir(k.caso_id, k.id, req.session.quien);
+    if (req.body.accion === 'repaso') { try { await ia.mandarRepaso(k.caso_id, k.id); } catch (e) { await log(k.caso_id, 'CRM', 'No se pudo mandar el repaso: ' + e.message); } }
     res.redirect('/caso/' + k.caso_id);
   }));
   app.post('/cotizacion/:id/opcion', wrap(async (req, res) => {
