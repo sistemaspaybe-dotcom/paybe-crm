@@ -20,7 +20,7 @@ const guardarArchivo = async (casoId, pagoId, b) => {
 const tituloCaso = async c => {
   const u = await one('select m.canal, p.origen from casos k join personas p on p.id=k.persona_id left join lateral (select canal from mensajes where caso_id=k.id order by creado desc limit 1) m on true where k.id=$1', [c.id]);
   const k = canalDeCaso({ u_canal: u?.canal, origen: u?.origen }), [nom0, col, bg] = CANALES[k], nom = k === 'otro' && u?.origen && u.origen !== 'Pasajero' ? u.origen : nom0; // ej. "Recomendado"
-  return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><span title="Vino por ${nom}" style="display:inline-flex;transform:scale(1.25)">${LOGOS[k]}</span><h1 style="margin:0">${esc(c.nombre)}</h1><span class=chip style="background:${bg};color:${col};font-size:13px">Vino por ${nom}</span></div>`;
+  return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><span title="Vino por ${nom}" style="display:inline-flex;transform:scale(1.25)">${LOGOS[k]}</span><h1 style="margin:0">${esc(c.nombre)}</h1><span class=chip style="background:${bg};color:${col};font-size:13px">Vino por ${nom}</span><form method=post action=/caso/${c.id}/prueba style="display:inline"><button title="${c.prueba ? 'Es un lead de prueba: se borra con Ajustes → Borrar las pruebas. Clic para desmarcar' : 'Marcarlo como prueba (después se borran todas juntas desde Ajustes)'}" style="padding:3px 10px;font-size:12px;${c.prueba ? 'background:#FFF1C2;border-color:#E8C14A;font-weight:700' : 'opacity:.7'}">🧪 ${c.prueba ? 'Prueba' : 'Es prueba?'}</button></form></div>`;
 };
 const CIERRES = { cierre: 'No contestó las preguntas', cierre_propuesta: 'No contestó la propuesta', sena: 'No pagó la seña (venció la tarifa)' };
 async function cerrarSiCorresponde(c, quien) {
@@ -1111,11 +1111,32 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
   app.post('/demo/:id/responder', wrap(async (req, res) => { await demo.responder(req.params.id); res.redirect('/caso/' + req.params.id); }));
 
   // ---------- ajustes ----------
+  app.post('/caso/:id/prueba', wrap(async (req, res) => {
+    const c = await one('update casos set prueba=not coalesce(prueba,false) where id=$1 returning id, prueba', [req.params.id]); if (!c) return res.redirect('/');
+    await log(c.id, req.session.quien, c.prueba ? 'Se marcó como prueba.' : 'Se desmarcó como prueba.');
+    res.redirect(req.get('referer') || '/caso/' + c.id);
+  }));
+  // borra todos los leads de prueba con todo lo suyo (chats, cotizaciones, pagos, documentos…) y las personas que quedan sin nada
+  app.post('/ajustes/borrar-pruebas', wrap(async (req, res) => {
+    const cs = await q('select id, persona_id from casos where prueba');
+    const ids = cs.map(c => c.id);
+    if (ids.length) {
+      const pax = (await q('select distinct persona_id from caso_pasajeros where caso_id = any($1::int[])', [ids])).map(x => x.persona_id);
+      for (const t of ['cotizaciones', 'mensajes', 'comprobantes', 'caso_pasajeros', 'documentos']) await q(`delete from ${t} where caso_id = any($1::int[])`, [ids]);
+      await q('delete from casos where id = any($1::int[])', [ids]);
+      const pers = [...new Set([...cs.map(c => c.persona_id), ...pax])];
+      await q(`delete from personas p where p.id = any($1::int[]) and not coalesce(p.personal,false) and not exists (select 1 from casos where persona_id=p.id) and not exists (select 1 from caso_pasajeros where persona_id=p.id) and not exists (select 1 from personas f where f.familia_de=p.id)`, [pers]);
+    }
+    res.redirect('/ajustes?borradas=' + ids.length + '#pruebas');
+  }));
   app.get('/ajustes', wrap(async (req, res) => {
     const R = await reglas.todas(), M = await reglas.mensajes(), bases = await reglas.leer('bases');
     const auto = (await one(`select valor from ajustes where clave='auto_preguntas'`))?.valor !== 'no';
     const personales = await q('select id, nombre, whatsapp, instagram_user from personas where personal order by nombre');
-    page(req, res, 'Ajustes', `<h1>Ajustes</h1><p class=mut>Lo que la IA pregunta antes de cotizar y cuándo vale la pena hacerlo. Propuesta inicial del 17/11, para validar con Sol.</p>
+    const pruebas = await q('select c.id, p.nombre, c.destino from casos c join personas p on p.id=c.persona_id where c.prueba order by c.id desc');
+    const borradas = req.query.borradas != null ? `<p style="color:#1E6B45"><b>Listo: se borraron ${Number(req.query.borradas)} pruebas.</b></p>` : '';
+    const pruebasHtml = `<div class=card id=pruebas><h2>🧪 Leads de prueba</h2>${borradas}${pruebas.length ? `<p class=mut style="margin-top:-4px">Se borran con todo lo suyo: chats, cotizaciones, pagos y documentos. No se puede deshacer.</p><p>${pruebas.map(x => `<a href="/caso/${x.id}">${esc(x.nombre)}${x.destino ? ' · ' + esc(x.destino) : ''}</a>`).join(' · ')}</p><form method=post action=/ajustes/borrar-pruebas onsubmit="return confirm('¿Borrar las ${pruebas.length} pruebas con todo lo suyo? No se puede deshacer.')"><button style="color:#B3261E;border-color:#E8B4B0">🗑 Borrar las ${pruebas.length} pruebas</button></form>` : '<p class=mut>No hay leads marcados como prueba. Se marcan con 🧪 en la ficha o al crear el lead.</p>'}</div>`;
+    page(req, res, 'Ajustes', `<h1>Ajustes</h1><p class=mut>Lo que la IA pregunta antes de cotizar y cuándo vale la pena hacerlo. Propuesta inicial del 17/11, para validar con Sol.</p>${pruebasHtml}
     <form method=post action=/ajustes>
     <div class="card"><h2>1 · Qué hace falta saber para cotizar</h2><p class=mut>Un dato por línea. La IA manda un solo mensaje con todo lo que falta y no pregunta lo que el cliente ya dijo.</p>
     <div class="grid">${Object.entries(R.preguntas).map(([t, l], i) => `<div><label>${esc(t)}</label><input type=hidden name="tipo_${i}" value="${esc(t)}"><textarea name="preg_${i}" rows=6>${esc(l.join('\n'))}</textarea></div>`).join('')}</div></div>
