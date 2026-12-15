@@ -202,7 +202,11 @@ app.get('/nuevo', (req, res) => req.query.oficina ? page(req, res, 'Visita a la 
 <div><label>Nombre</label><input name=nombre required></div><div><label>WhatsApp</label><input name=whatsapp inputmode=tel placeholder="Ej. 11 5555 5555"></div><div><label>Mail</label><input name=mail placeholder="nombre@mail.com"></div>
 <div><label>De dónde vino</label><select name=origen>${['Instagram', 'WhatsApp', 'Mail', 'Recomendado', 'Oficina o teléfono', 'Cliente que vuelve'].map(o => `<option>${o}</option>`).join('')}</select></div>
 
-<div style="grid-column:span 2"><label>Destino <span class=mut>(si duda entre varios, sumá opciones)</span></label><div id=dests><input name=destino placeholder="Ej. Brasil, o Tailandia + Filipinas si es un viaje por varios lugares"></div><button type=button onclick="otroDestino()" style="margin-top:6px;padding:5px 12px;font-size:13px">+ Otra opción de destino</button></div><div><label>Cuántos</label><input name=cuantos placeholder="Ej. 2"></div><div><label>Presupuesto</label><input name=presupuesto placeholder="Ej. USD 2.000 a 3.000"></div>
+<div style="grid-column:span 2"><label>Destino <span class=mut>(si duda entre varios, sumá opciones)</span></label><div id=dests><input name=destino placeholder="Ej. Brasil, o Tailandia + Filipinas si es un viaje por varios lugares"></div><button type=button onclick="otroDestino()" style="margin-top:6px;padding:5px 12px;font-size:13px">+ Otra opción de destino</button></div><div><label>Sale desde</label><input name=salida placeholder="Ej. Buenos Aires"></div>
+<div><label>Adultos</label><select name=adultos><option value="">—</option>${Array.from({ length: 12 }, (_, i) => `<option>${i + 1}</option>`).join('')}</select></div><div><label>Menores de 18</label><select name=menores>${Array.from({ length: 9 }, (_, i) => `<option>${i}</option>`).join('')}</select></div>
+<div><label>Presupuesto por persona <span class=mut>(opcional)</span></label><input name=presupuesto placeholder="Ej. USD 2.000 a 3.000"></div>
+<div><label>Categoría aéreo</label><select name=cat_aereo><option value="">—</option>${['Económico', 'Premium economy', 'Business', 'Primera', 'Sin preferencia'].map(o => `<option>${o}</option>`).join('')}</select></div><div><label>Categoría alojamiento</label><select name=cat_aloja><option value="">—</option>${['Hotel 3★', 'Hotel 4★', 'Hotel 5★', 'Boutique', 'All inclusive', 'Departamento / casa', 'Sin preferencia (lo que proponga Paybe)'].map(o => `<option>${o}</option>`).join('')}</select></div>
+<div><label>Ocasión especial <span class=mut>(opcional)</span></label><input name=ocasion placeholder="Cumpleaños, luna de miel…"></div>
 <div><label>Fechas</label><select name=ftipo onchange="const f=this.value==='flexible';document.getElementById('lD').textContent=f?'Puede viajar desde el':'Sale';document.getElementById('lH').textContent=f?'hasta el':'Vuelve'"><option value=fijas>Fijas</option><option value=flexible>Flexibles (puede viajar entre dos fechas)</option></select></div>
 <div><label id=lD>Sale</label><input type=date name=desde></div><div><label id=lH>Vuelve</label><input type=date name=hasta></div><div><label>Noches (de… a…)</label><span class=row style="gap:6px;flex-wrap:nowrap"><input name=dias inputmode=numeric placeholder="8" style="min-width:0"><span class=mut>a</span><input name=dias_max inputmode=numeric placeholder="10" style="min-width:0"></span></div></div>
 <div style="margin-top:12px"><label>Tipo de consulta <span class=mut>(se pueden elegir varios)</span></label><div class=row style="gap:6px 14px;flex-wrap:wrap;padding:6px 0">${reglas.ORDEN_TIPOS.map(o => `<label style="display:flex;gap:6px;align-items:center;margin:0;font-weight:500"><input type=checkbox name=servicio value="${o}" style="width:auto"> ${o}</label>`).join('')}</div></div>
@@ -213,7 +217,8 @@ async function leerNotas(){const n=document.getElementById('notas').value.trim()
 st.textContent='Leyendo las notas…';document.getElementById('leerIA').disabled=true;
 try{const r=await fetch('/nuevo/leer',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({notas:n})});const d=await r.json();if(d.error)throw new Error(d.error);
 const set=(k,v)=>{if(v==null||v==='')return;const el=f.elements[k];if(el&&!el.length){el.value=v;el.dispatchEvent(new Event('input'));el.style.background='#EEF6F0'}};
-['nombre','whatsapp','mail','cuantos','presupuesto','desde','hasta','dias','dias_max'].forEach(k=>set(k,d[k]));
+['nombre','whatsapp','mail','salida','presupuesto','ocasion','desde','hasta','dias','dias_max'].forEach(k=>set(k,d[k]));
+['adultos','menores','cat_aereo','cat_aloja'].forEach(k=>{const el=f.elements[k];if(d[k]!=null&&el&&[...el.options].some(o=>o.value===String(d[k]))){el.value=String(d[k]);el.style.background='#EEF6F0'}});
 const ds=[].concat(d.destinos||d.destino||[]).filter(Boolean),ins=document.querySelectorAll('#dests input');ds.forEach((v,j)=>{const i=ins[j]||otroDestino();i.value=v;i.style.background='#EEF6F0'});if(d.origen)f.elements.origen.value=d.origen;
 if(d.ftipo){f.elements.ftipo.value=d.ftipo;f.elements.ftipo.dispatchEvent(new Event('change'))}
 (d.tipos||[]).forEach(t=>{const c=f.querySelector('input[name=servicio][value="'+t+'"]');if(c)c.checked=true});
@@ -228,7 +233,9 @@ Sacá los datos para cargar el lead. Devolvé SOLO un JSON, con null en lo que n
 {"nombre": nombre y apellido del cliente, "whatsapp": su teléfono tal como aparece, "mail": su mail,
  "destinos": lista de las opciones de destino que está evaluando, cada una corta; si es un solo viaje por varios lugares van juntos con + (ej. ["Tailandia + Filipinas"]); si duda entre opciones, una por cada una (ej. "Japón o Tailandia" → ["Japón","Tailandia"]),
  "tipos": lista con los servicios que pide, solo de estos: ${JSON.stringify(reglas.ORDEN_TIPOS)} (ej. si quiere vuelo y hotel → ["Aéreo","Hotel"]; si es un viaje armado entero → ["Viaje a medida"]),
- "cuantos": quiénes viajan, corto (ej. "2 adultos y 1 menor"), "presupuesto": corto (ej. "USD 3.000 por persona"),
+ "adultos": cuántos adultos viajan (número), "menores": cuántos menores de 18 (número, 0 si no hay), "salida": la ciudad desde donde sale (ej. "Buenos Aires"),
+ "presupuesto": corto (ej. "USD 3.000 por persona"), "ocasion": si viaja por algo especial (cumpleaños, luna de miel…),
+ "cat_aereo": uno de ${JSON.stringify(["Económico", "Premium economy", "Business", "Primera", "Sin preferencia"])} si lo dice, "cat_aloja": uno de ${JSON.stringify(["Hotel 3★", "Hotel 4★", "Hotel 5★", "Boutique", "All inclusive", "Departamento / casa", "Sin preferencia (lo que proponga Paybe)"])} si lo dice,
  "ftipo": "fijas" si tiene fechas exactas, "flexible" si puede viajar entre dos fechas, "desde": "AAAA-MM-DD", "hasta": "AAAA-MM-DD", "dias": noches mínimas (número), "dias_max": noches máximas (número),
  "origen": uno de ["Instagram","WhatsApp","Mail","Recomendado","Oficina o teléfono","Cliente que vuelve"] si se sabe}
 <notas>
@@ -247,13 +254,16 @@ app.post('/nuevo', wrap(async (req, res) => {
   b.servicio = [].concat(b.servicio || []).filter(Boolean).join(', ');
   let p = b.whatsapp && await one(`select id from personas where whatsapp is not null and right(regexp_replace(whatsapp,'\\D','','g'),10)=right($1,10) order by id limit 1`, [b.whatsapp]);
   if (!p) p = await one('insert into personas(nombre,whatsapp,mail,origen) values($1,$2,$3,$4) returning id', [b.nombre, b.whatsapp, b.mail, b.origen]);
-  const c = await one('insert into casos(persona_id,destino,servicio,fechas,cuantos,presupuesto,atendio) values($1,$2,$3,$4,$5,$6,$7) returning id', [p.id, b.destino, b.servicio || null, b.fechas, b.cuantos, b.presupuesto, EQUIPO.includes(b.atendio) ? b.atendio : null]);
+  const ad = Number(b.adultos) || null, me = Number(b.menores) || 0;
+  if (ad && !b.cuantos) b.cuantos = `${ad} adulto${ad > 1 ? 's' : ''}${me ? ` y ${me} menor${me > 1 ? 'es' : ''}` : ''}`;
+  const categoria = [b.cat_aereo, b.cat_aloja].filter(Boolean).join(' · ') || null, salida = String(b.salida || '').trim() || null;
+  const c = await one('insert into casos(persona_id,destino,servicio,fechas,cuantos,presupuesto,atendio,adultos,menores,categoria,salida,ocasion) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning id', [p.id, b.destino, b.servicio || null, b.fechas, b.cuantos, b.presupuesto || null, EQUIPO.includes(b.atendio) ? b.atendio : null, ad, ad ? me : null, categoria, salida, String(b.ocasion || '').trim() || null]);
   if (opciones.length && b.origen !== 'Oficina') { // las fechas van a cada destino, como en la ficha
     const iso = v => /^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : null, flex = b.ftipo === 'flexible';
     const desde = iso(b.desde), hasta = iso(b.hasta), dias = Number(b.dias) || (!flex && desde && hasta ? Math.round((new Date(hasta) - new Date(desde)) / 864e5) : null), dmax = Number(b.dias_max) || null;
     const dm = v => new Date(v + 'T12:00:00').toLocaleDateString('es-AR', { day: 'numeric', month: 'numeric' });
     const fechas = desde && hasta ? (flex ? `Flexible · entre el ${dm(desde)} y el ${dm(hasta)}${dias && dmax > dias ? ` · ${dias} a ${dmax} noches` : ''}` : `${dm(desde)} al ${dm(hasta)}`) : null;
-    for (const op of opciones) await q('insert into destinos(caso_id,nombre,ciudades,fechas_tipo,desde,hasta,dias,dias_max,fechas) values($1,$2,$3,$4,$5,$6,$7,$8,$9)', [c.id, op, JSON.stringify(op.split(/\s*\+\s*/).map(n => ({ nombre: n, dias: null }))), desde && hasta ? (flex ? 'flexible' : 'fijas') : null, desde, hasta, dias, dmax, fechas]);
+    for (const op of opciones) await q('insert into destinos(caso_id,nombre,ciudades,fechas_tipo,desde,hasta,dias,dias_max,fechas,salida) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)', [c.id, op, JSON.stringify(op.split(/\s*\+\s*/).map(n => ({ nombre: n, dias: null }))), desde && hasta ? (flex ? 'flexible' : 'fijas') : null, desde, hasta, dias, dmax, fechas, salida]);
     if (fechas) await q('update casos set fechas=$1 where id=$2', [fechas, c.id]);
   }
   if (b.origen === 'Oficina') for (const op of opciones) await q('insert into destinos(caso_id,nombre) values($1,$2)', [c.id, op]);
