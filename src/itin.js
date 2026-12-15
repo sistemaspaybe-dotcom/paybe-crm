@@ -253,7 +253,8 @@ function cliente(it0, k, $) {
   if (de('Traslado').length) inc.push('🚐 Traslados');
   for (const [t, ic] of [['Tren', '🚆'], ['Ferry', '⛴️'], ['Bus', '🚌']]) if (de(t).length) inc.push(`${ic} ${t}: ${de(t).map(esc).join(', ')}`);
   if (de('Auto').length) inc.push('🚗 Alquiler de auto');
-  const exc = uniq(u.filter(l => !l.adic && l.tipo === 'Excursión').map(l => l.nombre || l.lugar));
+  // la excursión se nombra con lo que cargó Sol en Proveedor (sin lo que va entre paréntesis, que suele ser la agencia)
+  const exc = uniq(u.filter(l => !l.adic && l.tipo === 'Excursión').map(l => l.nombre || String(l.proveedor || '').replace(/\s*\([^)]*\)\s*/g, ' ').trim() || l.lugar));
   if (exc.length) inc.push(`🎟️ Excursiones: ${exc.map(esc).join(', ')}`);
   for (const l of u.filter(l => l.adic)) inc.push(`✔️ ${esc(l.tipo === 'Otro' ? l.nombre || 'Otro' : l.tipo)}`);
   for (const x of String(it.extras || '').split('\n').map(x => x.trim()).filter(Boolean)) inc.push('✔️ ' + esc(x));
