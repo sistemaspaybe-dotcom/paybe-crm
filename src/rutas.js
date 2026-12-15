@@ -724,6 +724,11 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
       if (base) await q('update cotizaciones set items=$1, base_id=$2, itin=$4 where id=$3', [JSON.stringify(base.itin ? [] : base.items || []), base.id, k.id, base.itin ? JSON.stringify(require('./itin').sinPrecios(base.itin)) : null]);
       return res.redirect(`/destino/${d.id}/cotizar`);
     }
+    // las que se empezaron antes de la planilla por día y siguen vacías (sin costos) pasan a la planilla
+    if (!k.itin && k.estado === 'borrador' && !(k.items || []).some(i => Number(i.costo))) {
+      const sv = reglas.serviciosDe(c);
+      if (!sv.length || sv.some(x => ['Viaje a medida', 'Circuito'].includes(x))) k = await one('update cotizaciones set itin=$1 where id=$2 returning *', [JSON.stringify(require('./itin').inicial(d, ciudadesDe(d))), k.id]);
+    }
     const R = await reglas.todas(); const grupo = reglas.minimoPara(d.nombre, R.minimos);
     const banco = await q(`select k.*, p.nombre from cotizaciones k left join casos c on c.id=k.caso_id left join personas p on p.id=c.persona_id
       where k.estado<>'borrador' and k.id<>$1 and coalesce(k.caso_id,0)<>$2 and (k.viaje ilike $3 ${grupo ? 'or ' + String(grupo[1]).split(',').map((_, i) => `k.viaje ilike $${i + 4}`).join(' or ') : ''})
