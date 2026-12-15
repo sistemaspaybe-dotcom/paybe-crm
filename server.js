@@ -268,12 +268,17 @@ app.post('/nuevo', wrap(async (req, res) => {
   }
   if (b.origen === 'Oficina') for (const op of opciones) await q('insert into destinos(caso_id,nombre) values($1,$2)', [c.id, op]);
   if (EQUIPO.includes(b.atendio)) await q('update casos set responsable=$1 where id=$2', [b.atendio, c.id]);
+  else if (EQUIPO.includes(req.session.quien)) await q('update casos set responsable=coalesce(responsable,$1) where id=$2', [req.session.quien, c.id]); // lo lleva quien lo cargó
   if (b.confirmada) { // venta de antes: sin preguntas ni mensajes del bot; se carga la cotización y se pasa con "Ya la confirmó"
     await q(`update casos set etapa='cotizando', preguntas_en=now(), resumen_ok=now(), sin_bot=true, responsable=coalesce(responsable,$2) where id=$1`, [c.id, req.session.quien]);
     const d = await one('select id from destinos where caso_id=$1 order by id limit 1', [c.id]);
     await log(c.id, req.session.quien, 'Venta ya confirmada: se carga la cotización que aceptó y se pasa directo a Oportunidad (el bot no le escribe).');
     if (d) return res.redirect(`/destino/${d.id}/cotizar`);
   }
+  const usdPP = require('./src/rutas').presupuestoUSD?.(b.presupuesto); // el presupuesto vale para cada opción (lo usan el semáforo y el cotizador)
+  if (usdPP) await q('update destinos set presupuesto_usd=$1 where caso_id=$2 and presupuesto_usd is null', [usdPP, c.id]);
+  // si se cargó con todo lo necesario, pasa directo a Para cotizar (con el semáforo puesto)
+  if (b.origen !== 'Oficina') await require('./src/ia').ponerSemaforo(c.id).catch(e => console.error('Semáforo:', e.message));
   await log(c.id, req.session.quien, b.origen === 'Oficina' ? `Lead creado: visita a la oficina${EQUIPO.includes(b.atendio) ? ', la atendió ' + b.atendio : ''}.` : `Lead creado (${b.origen}).`);
   const notas = String(b.notas || '').trim();
   if (notas && b.origen !== 'Oficina') { // notas de una llamada (Granola): quedan en la ficha como contexto

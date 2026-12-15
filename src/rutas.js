@@ -19,7 +19,7 @@ const guardarArchivo = async (casoId, pagoId, b) => {
 // título de la ficha con el logo del canal por el que vino (último mensaje, o cómo se cargó)
 const tituloCaso = async c => {
   const u = await one('select m.canal, p.origen from casos k join personas p on p.id=k.persona_id left join lateral (select canal from mensajes where caso_id=k.id order by creado desc limit 1) m on true where k.id=$1', [c.id]);
-  const k = canalDeCaso({ u_canal: u?.canal, origen: u?.origen }), [nom, col, bg] = CANALES[k];
+  const k = canalDeCaso({ u_canal: u?.canal, origen: u?.origen }), [nom0, col, bg] = CANALES[k], nom = k === 'otro' && u?.origen && u.origen !== 'Pasajero' ? u.origen : nom0; // ej. "Recomendado"
   return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><span title="Vino por ${nom}" style="display:inline-flex;transform:scale(1.25)">${LOGOS[k]}</span><h1 style="margin:0">${esc(c.nombre)}</h1><span class=chip style="background:${bg};color:${col};font-size:13px">Vino por ${nom}</span></div>`;
 };
 const CIERRES = { cierre: 'No contestó las preguntas', cierre_propuesta: 'No contestó la propuesta', sena: 'No pagó la seña (venció la tarifa)' };
@@ -62,6 +62,20 @@ const barraLinks = c => {
   return `<style>.bar a.et{display:block;color:inherit;text-decoration:none}.bar>div:has(a.et):hover{outline:2px solid var(--coral);outline-offset:-2px}</style><div class="bar">${previos.map(p => `<div class="ok"><a href="/caso/${c.id}?ver=lead" title="Ver la ficha del lead" style="color:inherit;text-decoration:none;display:block">${p}</a></div>`).join('')}${lista.map(([k, n], i) => `<div class="${i < idx ? 'ok' : i === idx ? 'now' : ''}"><a class=et href="/caso/${c.id}?paso=${k}" title="Ver ${esc(n)} en la ficha">${n}${i < idx ? ' ✓' : ''}</a></div>`).join('')}</div>`;
 };
 
+// "USD 3.000", "3000 dólares", "u$s 2.500 pp" → 3000. En pesos (solo "$" o "pesos") no se convierte.
+const presupuestoUSD = t => {
+  const x = String(t || '').toLowerCase(); if (!x.trim()) return null;
+  if (/pesos|ars/.test(x) || (/\$/.test(x) && !/u\$s|us\$|usd/.test(x))) return null;
+  const m = x.replace(/(\d)\.(\d{3})/g, '$1$2').match(/(\d+(?:[.,]\d+)?)\s*(k|mil)?/); if (!m) return null;
+  const n = parseFloat(m[1].replace(',', '.')) * (m[2] ? 1000 : 1);
+  return n >= 100 ? Math.round(n) : null;
+};
+// las fechas de una propuesta: si ya se eligieron salida y vuelta, esas (con sus noches); si no, lo que pidió el cliente
+const fechasProp = (k, d = k) => {
+  const f = v => new Date(v).toLocaleDateString('es-AR', { day: 'numeric', month: 'numeric', year: 'numeric', timeZone: 'UTC' });
+  if (k.sale && k.vuelve) { const n = Math.round((new Date(k.vuelve) - new Date(k.sale)) / 864e5); return `Del ${f(k.sale)} al ${f(k.vuelve)}${n > 0 ? ` · ${n} noches` : ''}`; }
+  return [d.fechas, d.dias && !/noches/.test(d.fechas || '') ? d.dias + ' noches' : ''].filter(Boolean).join(' · ');
+};
 module.exports = function (app, { wrap, page, log, hace }) {
   app.locals.guardarArchivo = guardarArchivo;
 
@@ -292,7 +306,7 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
       const total = kV?.precio_pp ? Math.round(kV.precio_pp * nV) : null;
       const enMon = p => (p.moneda || 'USD') === mon ? Number(p.monto) || 0 : p.tipo_cambio ? (mon === 'USD' ? (Number(p.monto) || 0) / Number(p.tipo_cambio) : (Number(p.monto) || 0) * Number(p.tipo_cambio)) : null;
       const pagado = pagos.reduce((a, p) => a + (enMon(p) || 0), 0), sinTC = pagos.filter(p => enMon(p) == null);
-      const hoy = new Date().toISOString().slice(0, 10);
+      const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
       const campos = (p = {}) => `<select name=que style="width:auto">${['Seña', 'Pago', 'Saldo'].map(v => `<option${(p.que || 'Seña') === v ? ' selected' : ''}>${v}</option>`).join('')}</select>
         <input name=monto value="${p.monto != null ? Math.round(p.monto * 100) / 100 : ''}" placeholder="Monto" inputmode=decimal style="width:110px" required>
         <select name=moneda style="width:auto" onchange="this.form.tipo_cambio.style.display=this.value==='${mon}'?'none':''"><option value=USD${(p.moneda || mon) === 'USD' ? ' selected' : ''}>USD</option><option value=ARS${(p.moneda || mon) === 'ARS' ? ' selected' : ''}>Pesos</option></select>
@@ -367,7 +381,7 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
         <div class=pax-d>${PAX.campos(x)}</div></div>`).join('')}
       <form method=post action=/caso/${c.id}/documento class=row style="gap:8px;margin-top:12px;padding:10px 12px;border:1px dashed #CFD5DB;border-radius:10px;flex-wrap:wrap"><input type=hidden name=leer value=1><input type=hidden name=volver value=pax><input type=hidden name=tipo value=Pasaporte><b>📷 Foto de un pasaporte, DNI o visa</b>${campoArchivo('')}<select name=persona style="width:auto"><option value="">De un pasajero nuevo</option>${pasajeros.map(x => `<option value=${x.id}>De ${esc(x.nombre)}</option>`).join('')}</select><button class=p onclick="if(!this.form.archivo_b64.value){alert('Elegí la foto');return false}">Subir y cargar los datos</button><span class=mut style="font-size:12px;flex-basis:100%">La IA lee el documento y completa nombre, pasaporte, DNI, nacimiento, vencimientos y visa.</span></form>
       <div class=row style="gap:6px;margin-top:8px;flex-wrap:wrap">${yaEsTitular ? '' : `<form method=post action=/caso/${c.id}/pasajero><input type=hidden name=titular value=1><button>+ ${esc(c.nombre)} también viaja</button></form>`}
-      ${familia.length ? `<form method=post action=/caso/${c.id}/familia><button>+ Sumar a la familia (${familia.map(f => esc(reglas.primerNombre(f.nombre))).join(', ')})</button></form>` : ''}
+      ${familia.some(f => f.id !== c.persona_id) ? `<form method=post action=/caso/${c.id}/familia><button>+ Sumar a la familia (${familia.map(f => esc(reglas.primerNombre(f.nombre))).join(', ')})</button></form>` : ''}
       <details><summary class=btn style="list-style:none;cursor:pointer">+ Cargar a mano</summary><form method=post action=/caso/${c.id}/pasajero class="f" style="margin-top:8px">${PAX.formFicha({})}<div style="align-self:end"><label style="display:flex;gap:6px;align-items:center;font-weight:500"><input type=checkbox name=familia value=1 style="width:auto"> Es de la familia de ${esc(reglas.primerNombre(c.nombre))}</label><button class="p">Agregar pasajero</button></div></form></details></div></div>`;
 
     // el próximo paso, bien a la vista: qué hay que hacer en esta etapa y el botón para hacerlo
@@ -483,7 +497,7 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
 
     ${chats.length ? `<div class="card"><h2>Chats pegados antes</h2>${chats.map(h => `<div class="card" style="background:#FFF8F6"><b>${fecha(h.creado)}</b><pre>${esc(h.resumen || '(sin resumen: falta la clave de IA)')}</pre></div>`).join('')}</div>` : ''}
     ${c.fase !== 'lead' ? `<div class="grid"><div class="card" id=pagos>${pagosHtml}</div>
-    ${c.etapa === 'reservando' || reservas.length ? `<div class="card"><h2>Reservas</h2>${reservas.map(r => `<div class=row style="justify-content:space-between"><span>${esc(r.servicio)}</span><form method=post action=/reserva/${r.id}/toggle><button>${r.estado === 'confirmada' ? 'Confirmada ✓' : 'Pendiente'}</button></form></div>`).join('') || '<p class=mut>Sin reservas.</p>'}
+    ${c.etapa !== 'reservando' && reservas.length ? `<div class="card"><h2>Reservas</h2>${reservas.map(r => `<div class=row style="justify-content:space-between"><span>${esc(r.servicio)}</span><form method=post action=/reserva/${r.id}/toggle><button>${r.estado === 'confirmada' ? 'Confirmada ✓' : 'Pendiente'}</button></form></div>`).join('') || '<p class=mut>Sin reservas.</p>'}
     <form method=post action=/caso/${c.id}/reserva class="row" style="margin-top:8px"><input name=servicio placeholder="Aéreo, hotel…" style="flex:1"><button>Agregar</button></form></div>` : ''}</div>` : ''}
     `, '/' + { lead: 'leads', oportunidad: 'oportunidades', venta: 'ventas', baja: 'leads' }[c.fase]);
   };
@@ -517,14 +531,6 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
     res.redirect(req.get('referer') || '/caso/' + req.params.id);
   }));
 
-  // "USD 3.000", "3000 dólares", "u$s 2.500 pp" → 3000. En pesos (solo "$" o "pesos") no se convierte.
-  const presupuestoUSD = t => {
-    const x = String(t || '').toLowerCase(); if (!x.trim()) return null;
-    if (/pesos|ars/.test(x) || (/\$/.test(x) && !/u\$s|us\$|usd/.test(x))) return null;
-    const m = x.replace(/(\d)\.(\d{3})/g, '$1$2').match(/(\d+(?:[.,]\d+)?)\s*(k|mil)?/); if (!m) return null;
-    const n = parseFloat(m[1].replace(',', '.')) * (m[2] ? 1000 : 1);
-    return n >= 100 ? Math.round(n) : null;
-  };
   app.post('/caso/:id/datos', wrap(async (req, res) => {
     const b = req.body;
     b.servicio = [].concat(b.servicio || []).filter(Boolean).join(', ');
@@ -730,7 +736,7 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
     const chat = await canales.canalDe(c.id), ig_ok = !!chat?.puede;
     const [dsT, cotsT] = await Promise.all([q('select * from destinos where caso_id=$1 order by id', [c.id]), q('select * from cotizaciones where caso_id=$1 order by destino_id, version, id', [c.id])]);
     page(req, res, 'Cotizar ' + d.nombre, `<div class=mut>${FASES[c.fase].nombre}</div>${await tituloCaso(c)}${barraLinks(c)}${subtabs(c, dsT, cotsT, 'd' + d.id)}<h2 style="margin:6px 0 10px">${esc(d.nombre)} · cotización v${k.version}</h2>${k.cambio ? `<div class=aviso><span>✎ <b>Qué hay que cambiar:</b> ${esc(k.cambio)}</span></div>` : ''}
-    <div class="card row" style="gap:24px"><span><span class=mut>Viajan</span><br><b>${esc(c.cuantos || '—')}</b></span><span><span class=mut>Fechas</span><br><b>${esc(d.fechas || '—')}${d.dias ? ' · ' + d.dias + ' noches' : ''}</b></span><span><span class=mut>Salen de</span><br><b>${esc(c.salida || '—')}</b></span><span><span class=mut>Presupuesto</span><br><b>${d.presupuesto_usd ? usd(d.presupuesto_usd) + ' pp' : esc(c.presupuesto || '—')}</b></span><span class="chip">⏱ ${hace(k.inicio || k.creada)} cotizando</span></div>
+    <div class="card row" style="gap:24px"><span><span class=mut>Viajan</span><br><b>${esc(c.cuantos || '—')}</b></span><span><span class=mut>Fechas</span><br><b>${esc(fechasProp(d) || '—')}</b></span><span><span class=mut>Salen de</span><br><b>${esc(c.salida || '—')}</b></span><span><span class=mut>Presupuesto</span><br><b>${d.presupuesto_usd ? usd(d.presupuesto_usd) + ' pp' : esc(c.presupuesto || '—')}</b></span><span class="chip">⏱ ${hace(k.inicio || k.creada)} cotizando</span></div>
     ${banco.length ? `<div class="card"><h2>Cotizaciones parecidas guardadas</h2><p class=mut>Usá una como base: se copian los ítems y solo actualizás los precios.</p>${banco.map(b => `<div class="row" style="justify-content:space-between;padding:8px 0;border-top:1px solid #F0E6E1"><span><b>${esc(b.viaje)}</b> <span class=mut>· ${esc(b.nombre || '')} · ${esc(b.cuantos || '')} · ${esc(b.estado)}</span></span><span class=row><b>${dinero(b.precio_pp, b.moneda)} pp</b><a class="btn" href="/destino/${d.id}/cotizar?base=${b.id}">Usar como base</a></span></div>`).join('')}</div>` : ''}
     <form method=post action=/cotizacion/${k.id}>
     <div class="card"><div class="row" style="justify-content:space-between"><h2>Qué incluye</h2><span class=row><label style="margin:0">Para</label><input name=pax id=pax value="${paxN}" inputmode=numeric style="width:60px;text-align:center"><span class=mut>personas</span><label style="margin:0 0 0 10px">Moneda</label><select name=moneda id=moneda style="width:auto"><option value=USD${mon === 'USD' ? ' selected' : ''}>Dólares</option><option value=ARS${mon === 'ARS' ? ' selected' : ''}>Pesos</option></select></span></div>
@@ -940,7 +946,7 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
       const d = await one('insert into documentos(persona_id,caso_id,tipo,nombre,mime,datos) values($1,$2,$3,$4,$5,$6) returning id', [pid, c.id, String(b.tipo || 'Otro').slice(0, 60), String(b.archivo_nombre || 'documento').slice(0, 200), String(b.archivo_tipo || 'application/octet-stream').slice(0, 100), Buffer.from(String(b.archivo_b64), 'base64')]);
       await log(c.id, req.session.quien, `Documento subido: ${b.tipo || 'foto de documento'}.`);
       // la IA lo lee y completa los datos del pasajero (si no hay pasajero, lo crea con el nombre del documento)
-      if (b.leer && ia.hayIA()) await require('./documentos').leer(d.id, { persona: pid }).catch(e => console.error('OCR:', e.message));
+      if (b.leer && ia.hayIA()) await require('./documentos').leer(d.id, { persona: pid, desdeCRM: true }).catch(e => console.error('OCR:', e.message));
     }
     res.redirect('/caso/' + c.id + (b.volver === 'pax' ? '#pasajeros' : '?tab=rel'));
   }));
@@ -948,7 +954,7 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
     const b = req.body, volver = b.caso ? '/caso/' + Number(b.caso) + '#pasajeros' : '/persona/' + req.params.id;
     if (!b.archivo_b64) return res.redirect(volver);
     const d = await one('insert into documentos(persona_id,caso_id,tipo,nombre,mime,datos,vence) values($1,$2,$3,$4,$5,$6,$7) returning id', [req.params.id, n2(b.caso), String(b.tipo || 'Otro').slice(0, 60), String(b.archivo_nombre || 'documento').slice(0, 200), String(b.archivo_tipo || 'application/octet-stream').slice(0, 100), Buffer.from(String(b.archivo_b64), 'base64'), n2(b.vence)]);
-    if (ia.hayIA()) await require('./documentos').leer(d.id, { persona: Number(req.params.id) }).catch(e => console.error('OCR:', e.message)); // completa los datos solo
+    if (ia.hayIA()) await require('./documentos').leer(d.id, { persona: Number(req.params.id), desdeCRM: true }).catch(e => console.error('OCR:', e.message)); // completa los datos solo
     if (b.caso) { const p = await one('select nombre from personas where id=$1', [req.params.id]); await log(Number(b.caso), req.session.quien, `Documento subido: ${b.tipo} de ${p?.nombre}.`); }
     res.redirect(volver);
   }));
@@ -996,13 +1002,21 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
     res.set('Content-Type', a.tipo).set('Content-Disposition', `inline; filename="${encodeURIComponent(a.nombre)}"`).send(a.datos);
   }));
   const leerPago = b => ({ que: ['Seña', 'Pago', 'Saldo'].includes(b.que) ? b.que : 'Pago', monto: Number(String(b.monto || '').replace(/\./g, '').replace(',', '.')) || null, moneda: b.moneda === 'ARS' ? 'ARS' : 'USD',
-    tc: Number(String(b.tipo_cambio || '').replace(/\./g, '').replace(',', '.')) || null, medio: MEDIOS.includes(b.medio) ? b.medio : MEDIOS[0], fecha: /^\d{4}-\d{2}-\d{2}$/.test(b.fecha || '') ? b.fecha : new Date().toISOString().slice(0, 10) });
+    tc: Number(String(b.tipo_cambio || '').replace(/\./g, '').replace(',', '.')) || null, medio: MEDIOS.includes(b.medio) ? b.medio : MEDIOS[0], fecha: /^\d{4}-\d{2}-\d{2}$/.test(b.fecha || '') ? b.fecha : new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }) });
   app.post('/caso/:id/pago', wrap(async (req, res) => {
     const c = await one('select id from casos where id=$1', [req.params.id]); if (!c) return res.redirect('/');
     const p = leerPago(req.body);
     const pago = await one('insert into pagos(caso_id,que,monto,medio,moneda,tipo_cambio,fecha,comprobante) values($1,$2,$3,$4,$5,$6,$7,$8) returning id', [c.id, p.que, p.monto, p.medio, p.moneda, p.moneda === 'USD' && !p.tc ? null : p.tc, p.fecha, !!req.body.archivo_b64 || !PIDE_COMPROBANTE.includes(p.medio)]);
     await guardarArchivo(c.id, pago.id, req.body);
     await log(c.id, req.session.quien, `Se cargó un pago: ${p.que.toLowerCase()} de ${dinero(p.monto, p.moneda)}.`);
+    // la primera seña de una oportunidad: pasa a Seña pagada, se le avisa y se le piden los pasaportes (igual que con el botón de la etapa)
+    const cc = await one('select fase, etapa from casos where id=$1', [c.id]);
+    if (p.que === 'Seña' && cc.fase === 'oportunidad' && ['le_intereso', 'falta_sena'].includes(cc.etapa)) {
+      await q(`update casos set etapa='sena_pagada', borrador=null, borrador_tipo=null, actualizado=now() where id=$1`, [c.id]);
+      await q(`update avisos set hecho=true where caso_id=$1 and not hecho and (texto ilike '%seña%' or texto ilike '%tarifa%')`, [c.id]);
+      await log(c.id, req.session.quien, 'Llegó la seña: pasa a Seña pagada.');
+      await require('./respuestas').senaRecibida(c.id, req.session.quien);
+    }
     res.redirect('/caso/' + c.id + '#pagos');
   }));
   app.post('/pago/:id/editar', wrap(async (req, res) => {
@@ -1090,7 +1104,7 @@ module.exports.publica = function (app, { wrap }) {
 <style>body{margin:0;background:#FBF0EC;color:#1F3A4D;font:15px/1.5 Figtree,system-ui,sans-serif}.hoja{max-width:720px;margin:24px auto;background:#fff;padding:40px;border-radius:12px}h1{font:500 34px Newsreader,Georgia,serif;margin:8px 0}li{margin:6px 0}.precio{font-size:28px;font-weight:700}.mut{color:#5A6670;font-size:13px}button{font:inherit;font-weight:700;background:#D8626B;color:#fff;border:0;border-radius:10px;padding:10px 16px;cursor:pointer}@media print{body{background:#fff}.hoja{margin:0;border-radius:0}.np{display:none}}</style></head><body>
 <div class=hoja><img src="/logo.png" alt="Paybe Turismo" style="height:56px" onerror="this.outerHTML='<b style=color:#2B5C7A>paybe turismo</b>'">
 <h1>${esc(k.destino || k.viaje)}${k.nombre ? ' para ' + esc(String(k.nombre).replace(/^@/, '').split(' ')[0]) : ''}</h1>
-<p class=mut>${[k.fechas, k.dias ? k.dias + ' noches' : '', k.cuantos, k.salida ? 'saliendo desde ' + k.salida : ''].filter(Boolean).map(esc).join(' · ')}</p>
+<p class=mut>${[fechasProp(k), k.cuantos, k.salida ? 'saliendo desde ' + k.salida : ''].filter(Boolean).map(esc).join(' · ')}</p>
 <h3>Qué incluye</h3><ul>${items.map(i => linea(i) + '</li>').join('')}</ul>
 <p class=precio>${$(k.precio_pp)} <span class=mut>por persona</span></p>${personas > 1 ? `<p style="margin-top:-12px"><b>Total del viaje (${personas} personas): ${$(plata(k.precio_pp * personas))}</b></p>` : ''}
 ${otrosHoteles.length ? `<h3>Otras opciones de alojamiento</h3><p class=mut style="margin-top:-8px">Si preferís alguno de estos, lo cambiamos por el que está incluido.</p><ul>${otrosHoteles.map(i => linea(i) + ` · el viaje queda en <b>${$(Number(k.precio_pp || 0) - items.filter(x => esHotel(x.item)).reduce((a, x) => a + pv(x), 0) + pv(i))}</b> por persona</li>`).join('')}</ul>` : ''}
@@ -1102,3 +1116,5 @@ ${bases ? `<h3>Bases y condiciones</h3><p class=mut>${esc(bases)}</p>` : ''}
 <p class=np><button onclick="print()">Descargar PDF</button></p></div></body></html>`);
   }));
 };
+module.exports.presupuestoUSD = presupuestoUSD;
+module.exports.fechasProp = fechasProp;

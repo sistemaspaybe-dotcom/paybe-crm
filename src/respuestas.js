@@ -128,7 +128,9 @@ async function pedirDocs(casoId) {
     + (n > 1 ? `\n\nSon ${n} pasajeros: necesitamos el pasaporte de cada uno (vos y ${n === 2 ? 'tu acompañante' : `tus ${n - 1} acompañantes`}).` : '');
   await q(`update casos set fase='venta', etapa='docs', docs_pedidos_en=now(), actualizado=now() where id=$1`, [casoId]);
   await log(casoId, 'CRM', `4.1 · Pasa a Cliente: se le pide la documentación de los ${n} pasajero${n > 1 ? 's' : ''}. Cuando llegue cada documento, la IA lo lee y arma el pasajero.`);
-  await salirSolo(casoId, texto, 'pedir_docs', 'el pedido de documentación', 'Pedirle la documentación de los pasajeros');
+  // si el "recibimos tu seña" no pudo salir y quedó armado, van juntos (dos mensajes) para no pisarlo
+  const antes = c.borrador_tipo === 'sena_recibida' && c.borrador ? c.borrador + '\n———\n' : '';
+  await salirSolo(casoId, antes + texto, 'pedir_docs', antes ? 'el "recibimos tu seña" y el pedido de documentación' : 'el pedido de documentación', 'Pedirle la documentación de los pasajeros');
 }
 // después de cada documento (espera un poco por si manda varios juntos): ¿mandó todo?
 const revisando = new Map();
@@ -136,7 +138,7 @@ function revisarDocs(casoId) {
   clearTimeout(revisando.get(casoId));
   revisando.set(casoId, setTimeout(() => { revisando.delete(casoId); chequearDocs(casoId).catch(e => console.error('Docs:', e.message)); }, Number(process.env.DOCS_ESPERA_MS) || 90e3));
 }
-async function chequearDocs(casoId) {
+async function chequearDocs(casoId, { desdeCRM = false } = {}) { // desdeCRM: los subió el equipo, no se le escribe al cliente
   const reglas = require('./reglas');
   const c = await one('select c.*, p.nombre from casos c join personas p on p.id=c.persona_id where c.id=$1', [casoId]);
   if (!c || c.fase !== 'venta' || c.etapa !== 'docs' || c.docs_ok_en) return;
@@ -146,11 +148,11 @@ async function chequearDocs(casoId) {
   const malos = [...new Set(docs.filter(d => d.legible === false && !ok.some(o => o.persona_id === d.persona_id)).map(d => d.nombre))];
   const nombre = reglas.primerNombre(c.nombre), lista = a => a.length > 1 ? a.slice(0, -1).join(', ') + ' y ' + a[a.length - 1] : a.join(''), quien = lista(ok.map(d => reglas.primerNombre(d.nombre)));
   if (ok.length >= n && !malos.length) {
-    await q(`update casos set docs_ok_en=now(), etapa='reservando', actualizado=now() where id=$1`, [casoId]);
+    await q(`update casos set docs_ok_en=now(), etapa='reservando', actualizado=now(), borrador=case when borrador_tipo in ('pedir_docs','docs_faltan') then null else borrador end, borrador_tipo=case when borrador_tipo in ('pedir_docs','docs_faltan') then null else borrador_tipo end where id=$1`, [casoId]); // el pedido de documentos ya no hace falta
     await log(casoId, 'CRM', `4.2 · Llegó la documentación de los ${n} pasajeros (${quien}). Pasa a Reservando.`);
     await q(`update avisos set hecho=true where caso_id=$1 and not hecho and texto ilike '%documentaci%'`, [casoId]);
     await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [casoId, `Ya está toda la documentación (${n} pasajeros): revisala en Pasajeros y reservá`]);
-    await salirSolo(casoId, `¡Gracias, ${nombre}! 🙌 Ya tenemos la documentación de ${n > 1 ? `los ${n}` : 'todo'}. Arrancamos con las reservas y te vamos contando.`, 'docs_ok', 'el aviso de que llegó toda la documentación', null);
+    if (!desdeCRM) await salirSolo(casoId, `¡Gracias, ${nombre}! 🙌 Ya tenemos la documentación de ${n > 1 ? `los ${n}` : 'todo'}. Arrancamos con las reservas y te vamos contando.`, 'docs_ok', 'el aviso de que llegó toda la documentación', null);
     return;
   }
   const faltan = Math.max(n - ok.length, 0);
@@ -159,7 +161,7 @@ async function chequearDocs(casoId) {
   if (malos.length) partes.push(`La de ${lista(malos.map(x => reglas.primerNombre(x)))} no se lee bien: ¿nos mandás una foto más clara, con buena luz y sin reflejos?`);
   if (faltan) partes.push(`Nos falta${faltan > 1 ? 'n' : ''} ${faltan > 1 ? `las de ${faltan} pasajeros más` : 'la de 1 pasajero más'}.`);
   await log(casoId, 'CRM', `Documentación: ${ok.length} de ${n} pasajeros${malos.length ? `, no se lee la de ${malos.join(', ')}` : ''}.`);
-  await salirSolo(casoId, `¡Gracias, ${nombre}! ${partes.join(' ')}`, 'docs_faltan', 'lo que falta de la documentación', null);
+  if (!desdeCRM) await salirSolo(casoId, `¡Gracias, ${nombre}! ${partes.join(' ')}`, 'docs_faltan', 'lo que falta de la documentación', null);
 }
 
 // el cliente mandó el comprobante por el chat estando en Falta la seña: se carga solo como seña y sigue el flujo

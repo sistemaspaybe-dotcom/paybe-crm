@@ -29,7 +29,7 @@ function recibido({ mid, mime, nombre, bajar }) {
 
 // '2.433' o '2.433,50' (como se escribe acá) o 2433.5 → número
 const montoDe = v => { if (typeof v === 'number') return v || null; let t = String(v ?? '').replace(/[^\d.,]/g, ''); if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(t)) t = t.replace(/\./g, '').replace(',', '.'); else t = t.replace(',', '.'); return Number(t) || null; };
-async function leer(docId, { persona: forzada = null } = {}) { // forzada: se subió desde la ficha de una persona
+async function leer(docId, { persona: forzada = null, desdeCRM = false } = {}) { // forzada: se subió desde la ficha de una persona
   const ia = require('./ia');
   if (!ia.hayIA()) return;
   const d = await one('select * from documentos where id=$1', [docId]); if (!d) return;
@@ -72,7 +72,7 @@ async function leer(docId, { persona: forzada = null } = {}) { // forzada: se su
     }
   }
   await q('update documentos set tipo=$1, persona_id=$2, vence=$3, legible=$5 where id=$4', [tipo, persona?.id || null, fechaOk(r?.vencimiento), d.id, r?.legible === false ? false : true]);
-  if (persona && d.caso_id && ['Pasaporte', 'DNI'].includes(tipo)) require('./respuestas').revisarDocs(d.caso_id); // ¿ya mandó la de todos?
+  if (persona && d.caso_id && ['Pasaporte', 'DNI'].includes(tipo)) { if (desdeCRM) await require('./respuestas').chequearDocs(d.caso_id, { desdeCRM: true }); else require('./respuestas').revisarDocs(d.caso_id); } // ¿ya están los de todos?
   if (!d.caso_id) return r;
   if (tipo === 'Comprobante' && !await require('./respuestas').comprobanteSena(d.caso_id, { monto: montoDe(r?.monto), moneda: r?.moneda }))
     await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [d.caso_id, 'Llegó un comprobante de pago por el chat: revisalo y cargá el pago']);

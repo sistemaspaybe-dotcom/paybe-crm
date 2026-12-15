@@ -386,7 +386,7 @@ async function textoRepaso(c, k, M, viaje) {
   const pv = i => require('./items').ppItem(i, k.pax || 1).p;
   const fechas = dd.fechas ? ' · ' + String(dd.fechas).replace(/^Flexible · /, '') : '';
   return reglas.completar(M.prop_confirma_si, { nombre: reglas.primerNombre(c.nombre), viaje: viaje || dd.nombre || k.viaje, precio: dinero(k.precio_pp, k.moneda),
-    fechas: fechas + (dd.dias ? ` · ${dd.dias} noches` : ''), personas, total: n ? dinero(k.precio_pp * n, k.moneda) : '—',
+    fechas: k.sale && k.vuelve ? ' · ' + require('./rutas').fechasProp(k) : fechas + (dd.dias && !/noches/.test(dd.fechas || '') ? ` · ${dd.dias} noches` : ''), personas, total: n ? dinero(k.precio_pp * n, k.moneda) : '—',
     incluye: inc.length ? inc.map(linea).join('\n') : '• Lo que figura en la propuesta',
     opcionales: opc.length ? '\n\n➕ Opcionales (aparte):\n' + opc.map(i => linea(i) + ` (${dinero(pv(i), k.moneda)} por persona)`).join('\n') : '',
     no_incluye: k.no_incluye ? '\n\n❌ No incluye: ' + k.no_incluye : '' });
