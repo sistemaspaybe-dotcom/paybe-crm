@@ -260,7 +260,8 @@ app.post('/nuevo', wrap(async (req, res) => {
   const c = await one('insert into casos(persona_id,destino,servicio,fechas,cuantos,presupuesto,atendio,adultos,menores,categoria,salida,ocasion) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning id', [p.id, b.destino, b.servicio || null, b.fechas, b.cuantos, b.presupuesto || null, EQUIPO.includes(b.atendio) ? b.atendio : null, ad, ad ? me : null, categoria, salida, String(b.ocasion || '').trim() || null]);
   if (opciones.length && b.origen !== 'Oficina') { // las fechas van a cada destino, como en la ficha
     const iso = v => /^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : null, flex = b.ftipo === 'flexible';
-    const desde = iso(b.desde), hasta = iso(b.hasta), dias = Number(b.dias) || (!flex && desde && hasta ? Math.round((new Date(hasta) - new Date(desde)) / 864e5) : null), dmax = Number(b.dias_max) || null;
+    let desde = iso(b.desde), hasta = iso(b.hasta); if (desde && hasta && hasta < desde) [desde, hasta] = [hasta, desde]; // por si vinieron al revés
+    const dias = Number(b.dias) || (!flex && desde && hasta ? Math.round((new Date(hasta) - new Date(desde)) / 864e5) : null), dmax = Number(b.dias_max) || null;
     const dm = v => new Date(v + 'T12:00:00').toLocaleDateString('es-AR', { day: 'numeric', month: 'numeric' });
     const fechas = desde && hasta ? (flex ? `Flexible · entre el ${dm(desde)} y el ${dm(hasta)}${dias && dmax > dias ? ` · ${dias} a ${dmax} noches` : ''}` : `${dm(desde)} al ${dm(hasta)}`) : null;
     for (const op of opciones) await q('insert into destinos(caso_id,nombre,ciudades,fechas_tipo,desde,hasta,dias,dias_max,fechas,salida) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)', [c.id, op, JSON.stringify(op.split(/\s*\+\s*/).map(n => ({ nombre: n, dias: null }))), desde && hasta ? (flex ? 'flexible' : 'fijas') : null, desde, hasta, dias, dmax, fechas, salida]);
