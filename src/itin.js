@@ -87,12 +87,12 @@ const diasTxt = l => l.hasta && l.hasta > l.dia ? `días ${l.dia} a ${l.hasta}` 
 // lo que queda como ítems de la cotización (Lo que confirmó, Reservando, check-ins), en el orden en que se reserva
 function items(it0, pax) {
   const it = normalizar(it0), { el } = totales(it, pax), u = usadas(it);
-  const de = (l, item, m) => ({ item, detalle: [l.lugar, l.tramo, l.nombre, l.proveedor ? `(${l.proveedor})` : '', diasTxt(l)].filter(Boolean).join(' · '), proveedor: l.proveedor || '', costo: num(l.costo), margen: numM(m), por: l.por === 'persona' ? 'persona' : 'grupo', uso: 'incluido', ...(l.link ? { link: l.link } : {}), dia: l.dia, ...(l.hasta ? { hasta: l.hasta } : {}) });
+  const de = (l, item, m) => ({ item, detalle: [l.lugar, l.tramo, l.nombre, estDe(l.tipo) ? `${estDe(l.tipo)}★` : '', estDe(l.tipo) ? `${(l.hasta || l.dia) - l.dia + 1} noche${(l.hasta || l.dia) > l.dia ? 's' : ''}` : ''].filter(Boolean).join(' · '), proveedor: l.proveedor || '', costo: num(l.costo), margen: numM(m), por: l.por === 'persona' ? 'persona' : 'grupo', uso: 'incluido', ...(l.link ? { link: l.link } : {}), dia: l.dia, ...(l.hasta ? { hasta: l.hasta } : {}) });
   const out = [];
   if (el.aereo) out.push(...u.filter(l => claseDe(l.tipo) === el.aereo).map(l => de(l, 'Aéreo', mrg(l, it))));
   if (el.est && el.est !== 'sin') out.push(...u.filter(l => estDe(l.tipo) === el.est).map(l => de(l, 'Hotel', mrg(l, it))));
   for (const t of ['Traslado', 'Tren', 'Ferry', 'Bus', 'Auto', 'Excursión', 'Asistencia', 'Otro']) out.push(...u.filter(l => !l.adic && l.tipo === t).map(l => de(l, t, mrg(l, it))));
-  out.push(...u.filter(l => l.adic).map(l => ({ ...de(l, l.tipo, mrg(l, it)), detalle: [l.nombre, l.proveedor ? `(${l.proveedor})` : ''].filter(Boolean).join(' · '), dia: undefined })));
+  out.push(...u.filter(l => l.adic).map(l => ({ ...de(l, l.tipo, mrg(l, it)), detalle: l.nombre || '', dia: undefined })));
   for (const l of String(it.extras || '').split('\n').map(x => x.trim()).filter(Boolean)) out.push({ item: l, detalle: '', uso: 'incluido' });
   return out;
 }
@@ -225,31 +225,35 @@ function script(sale, noches) {
   </script>`;
 }
 
-// lo que ve el cliente: el itinerario una vez (por tramos de días) y al pie las tablas de precios
+// lo que ve el cliente: a alto nivel (el día por día y los proveedores quedan para Sol): el recorrido con sus noches,
+// qué incluye y al pie las tablas de precios por persona
 function cliente(it0, k, $) {
   const it = normalizar(it0), pr = precios(it, k.pax || 1), u = usadas(it), sale = iso(k.sale);
-  const fd = d => sale ? fechaL(sumar(sale, d - 1)) : '';
-  // tramos: los días que cubre cada hotel (de las categorías ofrecidas) en un lugar
+  // el recorrido: cada lugar con sus noches, según los hoteles
   const tramos = [];
-  for (const l of u.filter(x => estDe(x.tipo) && pr.terr[estDe(x.tipo)])) { const h = l.hasta || l.dia;
-    let t = tramos.find(x => x.lugar.toLowerCase() === String(l.lugar).toLowerCase() && x.desde === l.dia);
-    if (!t) { t = { lugar: l.lugar, desde: l.dia, hasta: h, h: {} }; tramos.push(t); }
-    t.hasta = Math.max(t.hasta, h); if (l.nombre || l.proveedor) t.h[estDe(l.tipo)] = l.nombre || l.proveedor; }
-  tramos.sort((a, b) => a.desde - b.desde);
-  const otros = u.filter(l => !l.adic && !estDe(l.tipo) && !claseDe(l.tipo) && (l.nombre || l.lugar));
-  const ICON = { Traslado: '🚐', Tren: '🚆', Ferry: '⛴️', Bus: '🚌', Excursión: '🎟️', Auto: '🚗', Asistencia: '🛡️' };
-  const evento = (l, t) => `<div style="font-size:14px">${ICON[l.tipo] || '•'} <b>Día ${l.dia}${sale ? ` (${fd(l.dia)})` : ''}:</b> ${esc([l.tipo === 'Otro' || String(l.nombre || '').toLowerCase().includes(l.tipo.toLowerCase()) ? '' : l.tipo, l.nombre, t && t.lugar.toLowerCase() === String(l.lugar).toLowerCase() ? '' : l.lugar].filter(Boolean).join(' · '))}</div>`;
-  const usados = new Set();
-  const lineas = tramos.map(t => { const ev = otros.filter(l => l.dia >= t.desde && l.dia <= t.hasta && !usados.has(l)); ev.forEach(l => usados.add(l)); const n = t.hasta - t.desde + 1;
-    return `<li style="margin-bottom:10px"><b>${t.desde === t.hasta ? 'Día ' + t.desde : `Días ${t.desde}–${t.hasta}`} · ${esc(t.lugar)}</b> <span class=mut>(${sale ? `${fd(t.desde)} → ${fechaL(sumar(sale, t.hasta))} · ` : ''}${n} noche${n > 1 ? 's' : ''})</span>
-      ${Object.keys(t.h).length ? `<div style="font-size:14px">🏨 ${['3', '4', '5'].filter(s => t.h[s]).map(s => `${s}★ ${esc(t.h[s])}`).join(' · ')}</div>` : ''}${ev.map(l => evento(l, t)).join('')}</li>`; }).join('');
-  const sueltos = otros.filter(l => !usados.has(l));
-  const rutas = [...new Set(u.filter(l => claseDe(l.tipo) && (l.lugar || l.nombre)).map(l => [l.lugar, l.tramo ? l.tramo.toLowerCase() : '', l.nombre].filter(Boolean).join(' · ')))];
-  const extras = [...u.filter(l => l.adic).map(l => [l.tipo === 'Otro' ? '' : l.tipo, l.nombre].filter(Boolean).join(': ')), ...String(it.extras || '').split('\n').map(x => x.trim()).filter(Boolean)];
+  for (const l of u.filter(x => estDe(x.tipo)).sort((a, b) => a.dia - b.dia)) { const h = l.hasta || l.dia;
+    let t = tramos.find(x => x.lugar.toLowerCase() === String(l.lugar || '').toLowerCase() && x.desde === l.dia);
+    if (!t) { t = { lugar: l.lugar || '', desde: l.dia, hasta: h }; tramos.push(t); } t.hasta = Math.max(t.hasta, h); }
+  const recorrido = tramos.filter(t => t.lugar).map(t => { const n = t.hasta - t.desde + 1; return `<b>${esc(t.lugar)}</b> <span class=mut>(${n} noche${n > 1 ? 's' : ''})</span>`; }).join(' → ');
+  const noches = tramos.reduce((a, t) => a + (t.hasta - t.desde + 1), 0);
+  const uniq = a => [...new Set(a.filter(Boolean))];
+  const aereos = u.filter(l => claseDe(l.tipo)), tram = uniq(aereos.map(l => l.tramo)), internos = aereos.some(l => l.tramo === 'Interno');
+  const de = t => uniq(u.filter(l => !l.adic && l.tipo === t).map(l => l.lugar));
+  const inc = [];
+  if (aereos.length) inc.push(`✈️ Vuelos ${tram.includes('Ida y vuelta') || (tram.includes('Ida') && tram.includes('Vuelta')) ? 'de ida y vuelta' : tram.includes('Ida') ? 'de ida' : tram.includes('Vuelta') ? 'de vuelta' : ''}${internos ? ' y vuelos internos' : ''}${aereos[0]?.lugar ? ` (${esc(aereos[0].lugar)}${aereos.length > 1 && !internos ? '…' : ''})` : ''}`);
+  if (noches) inc.push(`🏨 Alojamiento: ${noches} noche${noches > 1 ? 's' : ''}, en la categoría que elijas`);
+  if (de('Traslado').length) inc.push('🚐 Traslados');
+  for (const [t, ic] of [['Tren', '🚆'], ['Ferry', '⛴️'], ['Bus', '🚌']]) if (de(t).length) inc.push(`${ic} ${t}: ${de(t).map(esc).join(', ')}`);
+  if (de('Auto').length) inc.push('🚗 Alquiler de auto');
+  const exc = uniq(u.filter(l => !l.adic && l.tipo === 'Excursión').map(l => l.nombre || l.lugar));
+  if (exc.length) inc.push(`🎟️ Excursiones: ${exc.map(esc).join(', ')}`);
+  for (const l of u.filter(l => l.adic)) inc.push(`✔️ ${esc(l.tipo === 'Otro' ? l.nombre || 'Otro' : l.tipo)}`);
+  for (const x of String(it.extras || '').split('\n').map(x => x.trim()).filter(Boolean)) inc.push('✔️ ' + esc(x));
   const el = eleccion(it, pr), ej = pr.aereo[el.aereo] && pr.terr[el.est] ? `Por ejemplo, ${CLASES[el.aereo].toLowerCase()} + ${el.est === 'sin' ? 'terrestre' : el.est + '★'}: <b>${$(Math.round(pr.aereo[el.aereo].p + pr.terr[el.est].p))}</b> por persona.` : '';
   const tabla = (tit, filas) => filas.length ? `<table style="width:100%;border-collapse:collapse;margin-top:10px"><tr><th style="text-align:left;padding:6px 8px;border-bottom:2px solid #E1E5EA">${tit}</th><th style="text-align:right;padding:6px 8px;border-bottom:2px solid #E1E5EA">Precio</th></tr>${filas.map(([nm, p]) => `<tr><td style="padding:6px 8px;border-bottom:1px solid #F0F2F4">${nm}</td><td style="text-align:right;padding:6px 8px;border-bottom:1px solid #F0F2F4"><b>${$(Math.round(p))}</b></td></tr>`).join('')}</table>` : '';
-  return `<h3>Itinerario</h3>${rutas.length ? `<p style="margin:0 0 6px">✈️ ${rutas.map(esc).join(' · ')}</p>` : ''}<ul style="padding-left:18px">${lineas}${sueltos.length ? `<li>${sueltos.map(l => evento(l)).join('')}</li>` : ''}</ul>
-    ${extras.length ? `<h3>Incluye además</h3><ul>${extras.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+  void sale;
+  return `${recorrido ? `<h3>Recorrido</h3><p>${recorrido}</p>` : ''}
+    ${inc.length ? `<h3>Qué incluye</h3><ul>${inc.map(x => `<li>${x}</li>`).join('')}</ul>` : ''}
     <h3>Precios por persona</h3>
     ${tabla('Aéreo por persona', Object.keys(CLASES).filter(x => pr.aereo[x]).map(x => [CLASES[x], pr.aereo[x].p]))}
     ${tabla('Paquete terrestre por persona', [...Object.keys(ESTRELLAS), 'sin'].filter(x => pr.terr[x]).map(x => [ESTRELLAS[x] || 'Paquete terrestre', pr.terr[x].p]))}

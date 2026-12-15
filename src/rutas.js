@@ -115,7 +115,10 @@ module.exports = function (app, { wrap, page, log, hace }) {
     if (c.fase === 'venta' && c.etapa === 'reservando' && !reservas.length) {
       const k = cots.find(x => x.estado === 'aceptada');
       for (const i of (k?.items || []).filter(i => (i.uso || 'incluido') === 'incluido' && i.item))
-        reservas.push(await one('insert into reservas(caso_id,servicio,proveedor,link) values($1,$2,$3,$4) returning *', [c.id, [i.item, i.detalle].filter(Boolean).join(' · '), i.proveedor || null, i.link || null]));
+        { // para reservar: con el día y la fecha (con el año, para no reservar un año mal)
+          const f = n => k.sale ? require('./itin').fechaL(new Date(new Date(k.sale).getTime() + (n - 1) * 864e5).toISOString().slice(0, 10)) : '';
+          const cuando = i.dia ? (i.hasta ? `días ${i.dia} a ${i.hasta}${k.sale ? ` (${f(i.dia)} al ${f(i.hasta + 1)})` : ''}` : `día ${i.dia}${k.sale ? ` (${f(i.dia)})` : ''}`) : '';
+          reservas.push(await one('insert into reservas(caso_id,servicio,proveedor,link) values($1,$2,$3,$4) returning *', [c.id, [i.item, i.detalle, cuando].filter(Boolean).join(' · '), i.proveedor || null, i.link || null])); }
     }
 
     // barra de etapas
