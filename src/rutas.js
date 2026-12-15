@@ -338,10 +338,16 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
         ${si('✈️ Aéreo', grupo(RE.aereo, true))}${si('🏨 Hoteles', grupo(RE.hotel))}${si('🚐 Traslados', grupo(RE.traslado))}${si('🛡️ Asistencia', grupo(RE.asis))}
         ${si('Además incluye', otros)}${si('Opcionales (aparte)', opc)}${kOk.no_incluye ? campo('No incluye', esc(kOk.no_incluye), true) : ''}</div>`;
     })();
+    // un destino escrito con varios lugares juntos ("brasil. tailandia"): se puede dividir en opciones distintas o pasar a un viaje por varios lugares
+    const partesDe = n => String(n || '').split(/\s*(?:[.,;+\/]|\s(?:y|o|u|e)\s)\s*/i).map(x => x.trim()).filter(Boolean).map(x => x[0].toUpperCase() + x.slice(1));
+    const divisible = (d, ks) => !ks.length && !['descartado', 'no_eligio', 'eligio'].includes(d.estado) && partesDe(d.nombre).length > 1;
+    const formDividir = d => `<details style="margin:4px 0 2px 4px;font-size:13px"><summary style="cursor:pointer;color:#2B5C7A;font-weight:600">✂ Dividir "${esc(d.nombre)}"</summary><form method=post action=/destino/${d.id}/dividir style="margin-top:6px;padding:10px;border:1px dashed #CFD5DB;border-radius:10px">
+      ${partesDe(d.nombre).map(x => `<input name=parte value="${esc(x)}" style="margin-bottom:6px">`).join('')}
+      <div class=row style="gap:6px;flex-wrap:wrap"><button name=modo value=opciones class=p style="font-size:13px">Son destinos distintos (una cotización cada uno)</button><button name=modo value=combinado style="font-size:13px">Es un solo viaje por todos</button></div></form></details>`;
     const destinosLista = `<div class=card><div class=row style="justify-content:space-between"><h2 style="margin:0">✈️ Destinos (${ds.filter(d => !['descartado', 'no_eligio'].includes(d.estado)).length})</h2>${c.tipo_destinos && ds.length > 1 ? `<span class=mut style="font-size:12px">${esc({ combinado: 'Un viaje que combina destinos', opciones: 'Está eligiendo', distintos: 'Viajes distintos', uno: '' }[c.tipo_destinos] || '')}</span>` : ''}</div>
       <style>.dlist a{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 12px;border:1px solid #E1E5EA;border-radius:10px;margin-top:8px;color:inherit;text-decoration:none;background:#FAFBFC}.dlist a:hover{border-color:#2B5C7A;background:#fff}.dlist a.cerr{opacity:.55}</style>
       <div class=dlist>${[...ds].sort((a, b) => ['descartado', 'no_eligio'].includes(a.estado) - ['descartado', 'no_eligio'].includes(b.estado)).map(d => { const ks = cots.filter(k => k.destino_id === d.id && k.estado !== 'reemplazada'), u = ks[ks.length - 1], cer = ['descartado', 'no_eligio'].includes(d.estado);
-        return `<a href="/destino/${d.id}" class="${cer ? 'cerr' : ''}"><span><b>${esc(d.nombre)}</b><div class=mut style="font-size:12px">${[SEM[d.semaforo] && !cer ? SEM[d.semaforo][0] + ' ' + SEM[d.semaforo][1] : '', u ? `v${u.version}${u.precio_pp ? ' · ' + dinero(u.precio_pp, u.moneda) + ' pp' : ''}` : 'sin cotizar', d.visa_necesita && !cer ? '🛂 visa' : '', cer && d.baja_motivo ? 'Por qué: ' + esc(d.baja_motivo) : ''].filter(Boolean).join(' · ')}</div>${u?.cambio && !cer && u.estado === 'borrador' ? `<div style="font-size:12px;margin-top:3px;color:#8A5A00">✎ ${esc(u.cambio)}</div>` : ''}</span><span class="chip ${d.estado === 'eligio' ? 've' : cer ? '' : 'op'}" style="font-size:11px;white-space:nowrap">${esc(ESTADOS_DESTINO[d.estado] || d.estado)}</span></a>`; }).join('') || '<p class=mut style="margin-top:8px">Todavía no hay destinos: cargalos en Detalles.</p>'}</div></div>`;
+        return `<a href="/destino/${d.id}" class="${cer ? 'cerr' : ''}"><span><b>${esc(d.nombre)}</b><div class=mut style="font-size:12px">${[SEM[d.semaforo] && !cer ? SEM[d.semaforo][0] + ' ' + SEM[d.semaforo][1] : '', u ? `v${u.version}${u.precio_pp ? ' · ' + dinero(u.precio_pp, u.moneda) + ' pp' : ''}` : 'sin cotizar', d.visa_necesita && !cer ? '🛂 visa' : '', cer && d.baja_motivo ? 'Por qué: ' + esc(d.baja_motivo) : ''].filter(Boolean).join(' · ')}</div>${u?.cambio && !cer && u.estado === 'borrador' ? `<div style="font-size:12px;margin-top:3px;color:#8A5A00">✎ ${esc(u.cambio)}</div>` : ''}</span><span class="chip ${d.estado === 'eligio' ? 've' : cer ? '' : 'op'}" style="font-size:11px;white-space:nowrap">${esc(ESTADOS_DESTINO[d.estado] || d.estado)}</span></a>${divisible(d, ks) ? formDividir(d) : ''}`; }).join('') || '<p class=mut style="margin-top:8px">Todavía no hay destinos: cargalos en Detalles.</p>'}</div></div>`;
     const destinosHtml = `<div class="row" style="justify-content:space-between;margin:18px 0 8px"><h2>Destinos de esta consulta</h2>${c.tipo_destinos && ds.length > 1 ? `<span class=mut>${esc({ combinado: 'Un viaje que combina destinos', opciones: 'Está eligiendo entre destinos', distintos: 'Son viajes distintos', uno: '' }[c.tipo_destinos] || '')}</span>` : ''}</div>
       <div class="grid">${ds.map(tarjeta).join('') || '<div class="card mut">Todavía no hay destinos. La IA los crea al leer el chat, o agregalo abajo.</div>'}</div>
 `;
@@ -926,6 +932,26 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
     res.redirect('/caso/' + c.id + (req.body.volver === 'rel' ? '?tab=rel' : '#pasajeros'));
   }));
   // la familia del titular (cabeza de familia y los suyos) viaja entera
+  app.post('/destino/:id/dividir', wrap(async (req, res) => {
+    const d = await one('select * from destinos where id=$1', [req.params.id]); if (!d) return res.redirect('/');
+    const partes = [].concat(req.body.parte || []).map(x => String(x).trim()).filter(Boolean);
+    if (partes.length < 2 || await one(`select 1 from cotizaciones where destino_id=$1 and estado<>'reemplazada'`, [d.id])) return res.redirect('/caso/' + d.caso_id);
+    if (req.body.modo === 'combinado') { // un solo viaje que pasa por todos los lugares
+      await q('update destinos set nombre=$1, ciudades=$2 where id=$3', [partes.join(' + '), JSON.stringify(partes.map(n => ({ nombre: n, dias: null }))), d.id]);
+      await log(d.caso_id, req.session.quien, `"${d.nombre}" queda como un solo viaje: ${partes.join(' + ')}.`);
+    } else { // destinos distintos: cada uno con las mismas fechas y datos, y su propia cotización
+      await q(`update destinos set nombre=$1, ciudades=$2, estado='pendiente', semaforo=null, motivo=null, visa_necesita=null where id=$3`, [partes[0], JSON.stringify([{ nombre: partes[0], dias: d.dias || null }]), d.id]);
+      for (const n of partes.slice(1)) await q(`insert into destinos(caso_id,nombre,ciudades,estado,fechas,dias,dias_max,desde,hasta,salida,fechas_tipo,mes,detalle,presupuesto_usd,presupuesto,preferencia)
+        select caso_id,$2,$3,'pendiente',fechas,dias,dias_max,desde,hasta,salida,fechas_tipo,mes,detalle,presupuesto_usd,presupuesto,preferencia from destinos where id=$1`, [d.id, n, JSON.stringify([{ nombre: n, dias: d.dias || null }])]);
+      await q(`update casos set tipo_destinos='opciones' where id=$1 and coalesce(tipo_destinos,'uno') in ('uno','')`, [d.caso_id]);
+      await log(d.caso_id, req.session.quien, `"${d.nombre}" se dividió en ${partes.length} destinos: ${partes.join(', ')}.`);
+    }
+    const abiertos = await q(`select nombre from destinos where caso_id=$1 and estado not in ('descartado','no_eligio') order by id`, [d.caso_id]);
+    await q('update casos set destino=$1 where id=$2', [abiertos.map(x => x.nombre).join(' / '), d.caso_id]);
+    await ia.chequearVisas(d.caso_id).catch(() => {});
+    await ia.ponerSemaforo(d.caso_id).catch(() => {});
+    res.redirect('/caso/' + d.caso_id);
+  }));
   app.post('/caso/:id/familia', wrap(async (req, res) => {
     const c = await one('select c.id, c.persona_id, p.familia_de from casos c join personas p on p.id=c.persona_id where c.id=$1', [req.params.id]); if (!c) return res.redirect('/');
     const fs = await q('select id, nombre from personas where familia_de=$1 or id=$1 or ($2::int is not null and (familia_de=$2 or id=$2))', [c.persona_id, c.familia_de]);
