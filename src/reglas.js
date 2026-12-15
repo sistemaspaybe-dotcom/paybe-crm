@@ -5,7 +5,7 @@ const { q, one } = require('./db');
 const ORDEN_TIPOS = ['Viaje a medida', 'Circuito', 'Salida grupal', 'Aéreo', 'Hotel', 'Traslado', 'Tren', 'Ferry', 'Excursión', 'Alquiler de auto', 'Asistencia al viajero', 'Visa'];
 const DEFAULTS = {
   preguntas: {
-    'Viaje a medida': ['Fechas: si son fijas (cuáles) o flexibles (para cuándo más o menos) y cuántos días', 'Qué les gustaría hacer en el viaje (playa, cultura, aventura, gastronomía…)', 'Si nombra países: si tienen ciudades en mente o les proponemos un recorrido', 'Cuántos viajan (y si hay menores)', 'Presupuesto aproximado por persona', 'Desde dónde salen', 'Cómo les gustaría viajar: vuelo económico o business, y alojamiento (hotel 3, 4 o 5 estrellas, all inclusive o departamento)', 'Si es por algo especial: cumpleaños, luna de miel, aniversario, despedida de solteros (opcional)'],
+    'Viaje a medida': ['A dónde quiere viajar', 'Fechas: fijas o flexibles, y cuántos días', 'Cuántos viajan (y si hay menores)', 'Presupuesto aproximado por persona'],
     'Aéreo': ['Origen y destino', 'Fechas de ida y vuelta', 'Cuántos pasajeros', 'Si llevan valija en bodega'],
     'Hotel': ['Destino y fechas', 'Cuántas habitaciones y personas', 'Qué categoría buscan'],
     'Visa': ['Qué país', 'Cuándo viajan', 'Si tienen pasaporte vigente', 'Si es la primera vez que la tramitan'],
@@ -32,21 +32,21 @@ const DEFAULTS = {
   cortes: { verde: 100, rojo: 75, alta: 20, mesesAlta: [12, 1, 7] },
   // mensajes armados (24/11). {nombre}, {destino}, {minimo}, {medio} se reemplazan solos
   mensajes: {
-    listo: '¡Genial, {nombre}! Con esto ya te puedo armar la cotización de {destino}. Te la mando en las próximas 48 h y me contás cómo la ves 🙌',
+    listo: '¡Gracias, {nombre}! Con esto te armo la cotización de {destino} y te la mando en las próximas 48 h 😊',
     cierre_consulta: '¡Hola {nombre}! Como no tuvimos noticias tuyas, por ahora cerramos tu consulta de {destino}. Cuando quieras retomarla, escribinos por acá y te armamos la propuesta. ¡Gracias por pensar en Paybe!',
     propuesta: '¡Hola {nombre}! Te paso la propuesta para {destino} 🌴 La armamos con todo lo que nos contaste. El precio está congelado hasta el {vence} o hasta agotar stock: después de esa fecha, los aéreos y los hoteles pueden cambiar de tarifa. Miralo tranqui y contame qué te parece. Si querés ajustar algo, lo cambiamos sin problema.\n{link}',
     seguimiento_propuesta: '¡Hola {nombre}! ¿Pudiste ver la propuesta? Te recuerdo que el precio está congelado hasta el {vence} o hasta agotar stock. Si algo no te cerró o querés cambiar algo (fechas, hotel, presupuesto), decinos y lo rearmamos. Si no, por ahora cerramos la consulta y cuando quieras la retomamos. ¡Gracias!',
-    datos_sena: '¡Genial, {nombre}! Seguimos adelante 🙌 Te cuento cómo trabajamos en Paybe:\n1. Para confirmar el viaje se abona una seña del 50%: {sena_total} (el total del viaje es {total_viaje}). Con la seña empezamos a reservar todo.\n2. El otro 50% lo pagás como te quede más cómodo, en las cuotas que quieras. Lo único importante es que el viaje quede pagado 30 días antes de la salida.\n{datos_cuenta}\nCuando la hagas, mandanos el comprobante por acá y arrancamos con las reservas. La tarifa vale hasta el {vence} o hasta agotar stock.',
+    datos_sena: '¡Dale, {nombre}! Seguimos adelante 🙌 Te cuento cómo trabajamos en Paybe:\n1. Para confirmar el viaje se abona una seña del 50%: {sena_total} (el total del viaje es {total_viaje}). Con la seña empezamos a reservar todo.\n2. El otro 50% lo pagás como te quede más cómodo, en las cuotas que quieras. Lo único importante es que el viaje quede pagado 30 días antes de la salida.\n{datos_cuenta}\nCuando la hagas, mandanos el comprobante por acá y arrancamos con las reservas. La tarifa vale hasta el {vence} o hasta agotar stock.',
     sena: '¡Hola {nombre}! Te cuento que ayer venció el plazo de la tarifa de {destino}, así que por ahora cerramos tu pedido. Si te sigue interesando, avisanos y te recotizamos con los precios actualizados. ¡Gracias!',
     sena_recibida: '¡Recibimos tu seña, {nombre}! Muchas gracias 🙌 Ya empezamos a reservar todo para {destino}. Acordate que el resto lo podés pagar como prefieras, en las cuotas que quieras, hasta {saldo_hasta}. Cualquier duda, acá estamos.',
-    saldo_60: '¡Genial, {nombre}! Ya faltan solo dos meses para {destino} 🌴 Te recordamos que el saldo se completa hasta {saldo_hasta}. Si querés, te armamos las cuotas que te queden más cómodas para el último mes.',
+    saldo_60: '¡Hola {nombre}! Ya faltan solo dos meses para {destino} 🌴 Te recordamos que el saldo se completa hasta {saldo_hasta}. Si querés, te armamos las cuotas que te queden más cómodas para el último mes.',
     saldo_30: '¡Hola {nombre}! Te recordamos que el saldo de {destino} se completa hasta {saldo_hasta}: queda una semana. ¿Lo coordinamos así dejamos todas las reservas confirmadas?',
-    saludo: '¡Hola! Gracias por escribirnos 😊 Contanos en qué te podemos ayudar y te armamos la cotización. En Paybe hacemos:\n• Viajes a medida\n• Salidas grupales\n• Aéreos\n• Hoteles\n• Visas\n• Alquiler de autos\n• Asistencia al viajero\n\n¿Qué viaje estás pensando?',
+    saludo: '¡Hola! Gracias por escribirnos 😊 ¿Qué viaje tenés en mente?',
     presupuesto_bajo: '¡Hola {nombre}! Gracias por escribirnos 😊 En Paybe cuidamos mucho la calidad de cada viaje (hoteles, traslados, asistencia y que todo salga bien), y para {destino} en esas fechas eso arranca en {minimo} por persona. Te proponemos tres caminos: sumar un poco al presupuesto, hacerlo con menos días, o pensar otro destino que con lo que tenés en mente te dé un viajazo. ¿Cuál te cierra más?',
-    pedir_docs: '¡Genial, {nombre}! Ya estamos con las reservas de {destino} ✈️ Para dejar todo listo, mandanos por acá una foto del pasaporte de cada pasajero (vigente al menos 6 meses después de la vuelta), bien nítida y sin reflejos. Con eso cargamos todos los datos.{telefono}{visa}\nSi viajan menores, sumá la partida de nacimiento y, si no viajan con ambos padres, la autorización de viaje. ¡Gracias!',
+    pedir_docs: '¡Hola {nombre}! Ya estamos con las reservas de {destino} ✈️ Para dejar todo listo, mandanos por acá una foto del pasaporte de cada pasajero (vigente al menos 6 meses después de la vuelta), bien nítida y sin reflejos. Con eso cargamos todos los datos.{telefono}{visa}\nSi viajan menores, sumá la partida de nacimiento y, si no viajan con ambos padres, la autorización de viaje. ¡Gracias!',
     confirmar: '¡Perfecto, {nombre}, gracias! Entonces te armamos {cuantas}:\n{detalle}\n\n¿Está bien así? ¿Querés sumar algo más, alguna ciudad o algo que no quieras dejar de hacer? 😊',
-    prop_confirma_si: '¡Genial, {nombre}! 🙌 Te repaso todo antes de confirmar:\n\n✈️ {viaje}{fechas}\n👥 {personas}\n💵 {precio} por persona · {total} en total\n\n✅ Incluye:\n{incluye}{opcionales}{no_incluye}\n\n¿Confirmamos así?',
-    prop_cual: '¡Genial, {nombre}! 🙌 ¿Con cuál avanzamos?\n{opciones}',
+    prop_confirma_si: '¡Qué bueno, {nombre}! 🙌 Te repaso todo antes de confirmar:\n\n✈️ {viaje}{fechas}\n👥 {personas}\n💵 {precio} por persona · {total} en total\n\n✅ Incluye:\n{incluye}{opcionales}{no_incluye}\n\n¿Confirmamos así?',
+    prop_cual: '¡Buenísimo, {nombre}! ¿Con cuál avanzamos?\n{opciones}',
     prop_si_ok: '¡Buenísimo, {nombre}! 🎉 Avanzamos con {viaje}. En un ratito te pasamos cómo seguimos con la seña.',
     prop_ajustes: '¡Dale, {nombre}! Entonces te rearmamos {viaje} con estos cambios:\n{ajustes}\n\n¿Está bien así? ¿Querés cambiar algo más?',
     prop_ajustes_ok: '¡Perfecto, {nombre}! Te la rearmamos con esos cambios y te la mandamos 😊',
@@ -121,6 +121,14 @@ async function migrar() {
     for (const [k, v] of Object.entries(viejos)) if (m[k] === v) { delete m[k]; cambio = true; }
     if (cambio) await guardar('mensajes', m);
     await q("insert into ajustes(clave,valor) values('migracion_cuentas_0212','1') on conflict do nothing");
+  }
+  // 14/12 (call con Sol): mensajes más cortos y sin "¡Genial!"; si estaban guardados los textos viejos en Ajustes, se borran para que tomen los nuevos
+  if (!await one("select 1 from ajustes where clave='migracion_mensajes_1412'")) {
+    const g = await one("select valor from ajustes where clave='reglas_mensajes'");
+    if (g) { const m = JSON.parse(g.valor); let cambio = false;
+      for (const k of Object.keys(m)) if (k === 'saludo' || k === 'listo' || /^¡Genial, \{nombre\}!/.test(m[k] || '')) { delete m[k]; cambio = true; }
+      if (cambio) await guardar('mensajes', m); }
+    await q("insert into ajustes(clave,valor) values('migracion_mensajes_1412','1') on conflict do nothing");
   }
   // 11/12 (feedback de Sol): para los documentos solo se pide la foto del pasaporte (los datos los lee la IA)
   if (!await one("select 1 from ajustes where clave='migracion_docs_1112'")) {
@@ -211,17 +219,17 @@ function minimoUSD(d, { minimos, cortes }) {
 // Lo que Sol necesita para cotizar, por tipo de consulta (reunión del 18/11). Hasta que esté todo, el lead no pasa a "Para cotizar".
 // Ocasión especial y cuándo confirma son opcionales: personalizan la propuesta pero no frenan la cotización.
 const NECESARIOS = {
-  'Viaje a medida': ['destino', 'fechas', 'cuantos', 'salida', 'categoria'], // el presupuesto es opcional: muchas veces no lo saben
-  'Circuito': ['destino', 'fechas', 'cuantos', 'salida'],
+  'Viaje a medida': ['destino', 'fechas', 'cuantos'], // 14/12 (call con Sol): el bot pregunta destino, fechas, cuántos y presupuesto aprox.; la salida (Buenos Aires) y la categoría las define Sol // el presupuesto es opcional: muchas veces no lo saben
+  'Circuito': ['destino', 'fechas', 'cuantos'],
   'Traslado': ['destino', 'fechas', 'cuantos'],
   'Tren': ['destino', 'fechas', 'cuantos'],
   'Ferry': ['destino', 'fechas', 'cuantos'],
   'Excursión': ['destino', 'fechas', 'cuantos'],
-  'Salida grupal': ['destino', 'cuantos', 'salida'],
-  'Aéreo': ['destino', 'fechas', 'cuantos', 'salida', 'categoria'],
-  'Hotel': ['destino', 'fechas', 'cuantos', 'categoria'],
+  'Salida grupal': ['destino', 'cuantos'],
+  'Aéreo': ['destino', 'fechas', 'cuantos', 'salida'],
+  'Hotel': ['destino', 'fechas', 'cuantos'],
   'Visa': ['destino', 'cuantos'],
-  'Alquiler de auto': ['destino', 'fechas', 'categoria'],
+  'Alquiler de auto': ['destino', 'fechas'],
   'Asistencia al viajero': ['destino', 'fechas', 'cuantos'],
 };
 const NOMBRE_DATO = { tipo: 'tipo de consulta', destino: 'destino', fechas: 'fechas', dias: 'cuántos días', cuantos: 'cuántos viajan', presupuesto: 'presupuesto', salida: 'desde dónde sale', categoria: 'categoría' };

@@ -137,6 +137,7 @@ alter table casos add column if not exists prop_vueltas int;
 alter table cotizaciones add column if not exists pax int;
 alter table pagos add column if not exists tipo_cambio numeric; -- pesos por dólar, cuando se paga en otra moneda que la del viaje
 alter table pagos add column if not exists nota text;
+alter table casos add column if not exists presu_preguntado boolean; -- el bot ya le preguntó el presupuesto aproximado (se pregunta una vez; si no sabe, se sigue igual)
 alter table personas add column if not exists dni text;
 alter table personas add column if not exists dni_vence date;
 alter table personas add column if not exists pasaporte text;

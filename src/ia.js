@@ -119,7 +119,9 @@ Devolvé SOLO un JSON con esta forma (null cuando el cliente no lo dijo; no inve
  "confirma_resumen": ${c.etapa === 'confirmando' ? 'true si en sus mensajes nuevos el cliente dice que el resumen está bien o solo suma detalles (ciudades, actividades, preferencias); false si dice que algo está mal o cambia algo importante (destino, fechas, cuántos viajan)' : 'null'},
  "solo_precio": true si pidió solo el precio o dijo que está comparando en varios lados,
  "faltan": [lo que falta de la lista de su tipo],
- "mensaje": ${repreguntar ? `ya se le hicieron las preguntas y contestó una parte. Tiene que sonar escrito por una persona, no por un bot: corto y natural, como "¡Genial, NOMBRE! Para armarte la cotización me faltaría saber X e Y. ¿Me lo pasás?" (si son 1 o 2 cosas, en una sola oración sin lista; si son más, lista corta). No arranques con "gracias por tu respuesta" ni agradezcas de nuevo: suena repetido. Nunca repitas un mensaje que PAYBE ya mandó en el chat. Pedile SOLO lo que todavía falta (para las fechas, si falta: \"¿Son fechas fijas o flexibles? Si son fijas, ¿cuáles? Si son flexibles, ¿cuántos días más o menos?\"; para la categoría preguntá exactamente así: \"¿Cómo les gustaría viajar? Vuelo económico o business, y alojamiento: hotel 3, 4 o 5 estrellas, all inclusive o departamento\"; nunca preguntes para cuándo lo quiere confirmado) de los datos que se necesitan sí o sí (no repreguntes lo que ya dijo ni lo opcional): pedile lo que falta, numerado si es más de una cosa, cálido y cercano, en español rioplatense, sin palabras guarangas, con un emoji como mucho. Si ya está todo, null.` : modoPreguntar ? `un único mensaje para mandarle por chat (Instagram o WhatsApp) preguntando TODO lo que falta junto, numerado, cálido y cercano, en español rioplatense, sin palabras guarangas, con un emoji como mucho. Saludá por el nombre (si PAYBE ya saludó en el chat, no vuelvas a decir hola ni a agradecer que escribió: andá directo a las preguntas). No preguntes lo que ya dijo. Para las fechas preguntá así: \"¿Tienen fechas fijas o son flexibles? Si son fijas, ¿qué fechas? Si son flexibles, ¿para cuándo más o menos y cuántos días?\" (si ya dijo un mes o una época, solo preguntá si las fechas son fijas o flexibles dentro de ese mes y cuántos días). Si no contó qué busca en el viaje, preguntá: \"¿Qué les gustaría hacer en el viaje? (playa y descanso, cultura, aventura, gastronomía, compras…)\". Si nombró países pero no ciudades o lugares, preguntá: \"¿Tienen alguna ciudad o lugar en mente, o les proponemos un recorrido según lo que buscan?\". Usá preguntas simples que cualquiera entienda. Para la categoría preguntá exactamente así: \"¿Cómo les gustaría viajar? Vuelo económico o business, y alojamiento: hotel 3, 4 o 5 estrellas, all inclusive o departamento\". Si el destino le pide visa a un argentino (visa_pide true) y no dijo nada de la visa, sumá a la lista numerada: \"¿Ya tienen la visa de [país]? Si no, se la podemos tramitar nosotros\". Al final, fuera de la lista numerada, agregá: \"Si es por algo especial (cumpleaños, luna de miel, aniversario, despedida de solteros…), contanos así lo tenemos en cuenta 😊\" (si ya lo dijo, no). No preguntes para cuándo quiere tenerlo confirmado. Si hay varios destinos, aclará que vas a armar una propuesta para cada uno, que las respuestas sirven para todos y que si para alguno tiene algo particular o distinto lo cuente; si son viajes distintos, ordená las preguntas por viaje. Si no sabés si es un viaje combinado o está eligiendo, preguntalo ahí mismo. Si no falta nada, null.` : 'null'}}
+ "mensaje": ${repreguntar || modoPreguntar ? `un mensaje para mandarle por chat (Instagram o WhatsApp) que suene escrito por una persona de la agencia, no por un bot: CORTO (2 a 4 líneas), cálido, en español rioplatense, con un emoji como mucho. ${repreguntar ? 'Ya se le preguntó y contestó una parte: no saludes ni agradezcas de nuevo, andá directo a lo que falta.' : 'Saludá con "¡Hola NOMBRE!" (si PAYBE ya saludó en el chat, no vuelvas a saludar ni a agradecer: andá directo a las preguntas).'} No uses "Genial". Nunca repitas un mensaje que PAYBE ya mandó.
+Preguntá SOLO lo que todavía no dijo de esto, en este orden: 1) a dónde quiere viajar; 2) las fechas ("¿Tenés fechas fijas o son flexibles? ¿Más o menos cuántos días?"; si ya dijo un mes, solo si son fijas o flexibles y cuántos días); 3) cuántos viajan (si hay menores, sus edades); 4) el presupuesto aproximado por persona ("¿Tenés un presupuesto aproximado por persona? Así te armamos algo a tu medida").
+Si son 1 o 2 cosas, en una sola oración sin lista; si son más, lista corta numerada, una línea por pregunta, sin explicaciones. NO preguntes nada más: ni desde dónde sale, ni categoría, ni qué le gustaría hacer, ni ciudades, ni ocasión especial, ni para cuándo lo quiere confirmado. Solo si el destino le pide visa a un argentino (visa_pide true) y no dijo nada, sumá una línea: "¿Ya tienen la visa de [país]? Si no, la tramitamos nosotros". Si hay varios destinos, una sola línea aclarando que le armamos una propuesta para cada uno. Si ya dijo destino, fechas, cuántos y presupuesto (o dijo que no sabe el presupuesto), null.` : 'null'}}
 ${destinosAntes.some(x => x.visa_necesita && !x.visa_tiene) ? `Destinos que piden visa y todavía no sabemos si la tiene: ${destinosAntes.filter(x => x.visa_necesita && !x.visa_tiene).map(x => x.nombre).join(', ')}. Si vas a escribirle un mensaje, sumá en una línea si ya tiene la visa o si se la tramitamos nosotros (no es obligatorio para cotizar).
 ` : ''}Ya conocidos: nombre ${JSON.stringify(c.nombre)}${destinosAntes.length ? `, destinos ${JSON.stringify(destinosAntes.map(d => d.nombre))}` : ''}.
 
@@ -200,6 +202,15 @@ ${hilo}
     await anotar(c.id, 'Confirmó el resumen' + (puestos.length ? ' y sumó: ' + puestos.join(', ') : '') + '. Pasa a Para cotizar.');
     await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [c.id, 'Está para cotizar (confirmó el resumen)']);
   }
+  // el presupuesto aproximado no frena la cotización, pero se le pregunta una vez antes de pasar a cotizar
+  const sinPresu = !txt(ahora.presupuesto) && !await one('select 1 from destinos where caso_id=$1 and presupuesto_usd is not null', [c.id]);
+  if (!faltan.length && sinPresu && !ahora.presu_preguntado && (repreguntar || modoPreguntar) && txt(d.mensaje) && d.aporta !== false) {
+    const texto = String(d.mensaje).trim().slice(0, 3500);
+    await q(`update casos set presu_preguntado=true, borrador=$1, borrador_tipo='preguntas', borrador_en=now(), etapa=case when etapa='nuevo' then 'preguntando' else etapa end, actualizado=now() where id=$2`, [texto, c.id]);
+    await anotar(c.id, 'Ya están destino, fechas y cuántos viajan: se le pregunta el presupuesto aproximado por persona (si no sabe, se cotiza igual).');
+    await mandarSolo(c.id, texto, repreguntar ? { repregunta: true } : {});
+    return;
+  }
   if (!faltan.length) {
     await ponerSemaforo(c.id, R);
     // 1.3 · ya dio todo: se le avisa que se le arma la cotización (sale solo; si algún destino da rojo, no: eso lo ve Sol)
@@ -224,13 +235,13 @@ ${hilo}
   }
   if (repreguntar) {
     const texto = mensaje || repreguntaFija(c.nombre, faltan);
-    await q(`update casos set borrador=$1, borrador_tipo='repregunta', borrador_en=now(), repreguntas=coalesce(repreguntas,0)+1, actualizado=now() where id=$2`, [texto, c.id]);
+    await q(`update casos set borrador=$1, borrador_tipo='repregunta', borrador_en=now(), repreguntas=coalesce(repreguntas,0)+1, presu_preguntado=presu_preguntado or $3, actualizado=now() where id=$2`, [texto, c.id, /presupuesto/i.test(texto)]);
     await anotar(c.id, `Contestó, pero falta: ${faltan.map(k => reglas.NOMBRE_DATO[k]).join(', ')}. La IA armó el mensaje para pedirlo.`);
     await mandarSolo(c.id, texto, { repregunta: true });
     return;
   }
   if (modoPreguntar && mensaje) {
-    await q(`update casos set borrador=$1, borrador_tipo='preguntas', borrador_en=now(), etapa='preguntando', actualizado=now() where id=$2`, [mensaje, c.id]);
+    await q(`update casos set borrador=$1, borrador_tipo='preguntas', borrador_en=now(), etapa='preguntando', presu_preguntado=presu_preguntado or $3, actualizado=now() where id=$2`, [mensaje, c.id, /presupuesto/i.test(mensaje)]);
     if (c.etapa !== 'preguntando') await anotar(c.id, 'La IA armó las preguntas para cotizar. Pasa a Preguntando.');
     await mandarSolo(c.id, mensaje);
     return;
@@ -406,9 +417,9 @@ async function mandarRepaso(casoId, cotId) {
 // si el equipo todavía no le contestó y si el canal lo deja (24 h desde su último mensaje). Si no, queda el borrador.
 // cuántas veces se le repregunta lo que falta antes de dejárselo al equipo
 const MAX_REPREGUNTAS = 2;
-const PREGUNTA = { tipo: '¿Qué estás buscando: viaje armado, solo aéreo, hotel o visa?', destino: '¿A qué destino te gustaría ir?', fechas: '¿Tienen fechas fijas o son flexibles? Si son fijas, ¿qué fechas? Si son flexibles, ¿para cuándo más o menos?', dias: '¿Cuántos días?', cuantos: '¿Cuántos viajan?', presupuesto: '¿Qué presupuesto manejan por persona, más o menos?', salida: '¿Desde qué ciudad salen?', categoria: '¿Cómo les gustaría viajar? Vuelo económico o business, y alojamiento: hotel 3, 4 o 5 estrellas, all inclusive o departamento' };
+const PREGUNTA = { tipo: '¿Qué estás buscando: viaje armado, solo aéreo, hotel o visa?', destino: '¿A qué destino te gustaría ir?', fechas: '¿Tenés fechas fijas o son flexibles? ¿Más o menos cuántos días?', dias: '¿Cuántos días?', cuantos: '¿Cuántos viajan?', presupuesto: '¿Tenés un presupuesto aproximado por persona? Así te armamos algo a tu medida', salida: '¿Desde qué ciudad salen?', categoria: '¿Cómo les gustaría viajar? Vuelo económico o business, y alojamiento: hotel 3, 4 o 5 estrellas, all inclusive o departamento' };
 const DATO_CORTO = { tipo: 'si buscás un viaje armado, solo aéreo, hotel o visa', destino: 'a qué destino', fechas: 'para qué fechas', dias: 'cuántos días', cuantos: 'cuántos viajan', presupuesto: 'el presupuesto aproximado por persona', salida: 'desde qué ciudad salen', categoria: 'cómo les gustaría viajar (vuelo económico o business, y el tipo de alojamiento)' };
-const repreguntaFija = (nombre, faltan) => { const n = nombre ? ' ' + String(nombre).replace(/^@/, '').split(' ')[0] : ''; const l = faltan.map(k => DATO_CORTO[k]); return faltan.length <= 2 ? `¡Genial${n}! Para armarte la cotización me faltaría saber ${l.join(' y ')}. ¿Me lo pasás? 😊` : `¡Genial${n}! Para armarte la cotización me faltaría saber:\n${l.map((x, i) => `${i + 1}. ${x[0].toUpperCase() + x.slice(1)}`).join('\n')}`; };
+const repreguntaFija = (nombre, faltan) => { const n = nombre ? ' ' + String(nombre).replace(/^@/, '').split(' ')[0] : ''; const l = faltan.map(k => DATO_CORTO[k]); return faltan.length <= 2 ? `¡Gracias${n}! Para armarte la cotización me faltaría saber ${l.join(' y ')}. ¿Me lo pasás? 😊` : `¡Gracias${n}! Para armarte la cotización me faltaría saber:\n${l.map((x, i) => `${i + 1}. ${x[0].toUpperCase() + x.slice(1)}`).join('\n')}`; };
 // sin IA (todavía sin créditos): a un lead nuevo se le deja armado el mensaje con las preguntas fijas
 // para cotizar. No se manda solo, porque sin IA no sabemos si es una consulta o un mensaje personal.
 async function preguntasSinIA(casoId) {
@@ -501,12 +512,13 @@ async function ponerSemaforo(casoId, R) {
     const col = await q('select nombre, semaforo from destinos where caso_id=$1 and semaforo is not null order by id', [c.id]);
     const sem = 'Semáforo: ' + col.map(x => `${x.nombre} ${{ verde: '🟢', amarillo: '🟡', rojo: '🔴' }[x.semaforo]}`).join(', ') + '.';
     // si los datos vinieron por el chat, antes de cotizar se le manda un resumen para que confirme o sume algo
-    if (c.preguntas_en && !c.resumen_ok && !await one(`select 1 from destinos where caso_id=$1 and semaforo='rojo' and estado<>'descartado'`, [c.id])) {
+    // 14/12 (call con Sol): sin resumen para confirmar (menos mensajes); con los datos pasa directo a Para cotizar y se le avisa que en 48 h la tiene
+    if (false && c.preguntas_en && !c.resumen_ok && !await one(`select 1 from destinos where caso_id=$1 and semaforo='rojo' and estado<>'descartado'`, [c.id])) {
       await q(`update casos set etapa='confirmando', borrador=null, borrador_tipo=null, actualizado=now() where id=$1`, [c.id]);
       await anotar(c.id, sem + ' Pasa a Confirmando: se le manda el resumen de lo que le vamos a cotizar.');
       await mandarResumen(c.id);
     } else {
-      await q(`update casos set etapa='para_cotizar', borrador=null, borrador_tipo=null, actualizado=now() where id=$1`, [c.id]);
+      await q(`update casos set etapa='para_cotizar', resumen_ok=coalesce(resumen_ok, case when preguntas_en is not null then now() end), borrador=null, borrador_tipo=null, actualizado=now() where id=$1`, [c.id]);
       await anotar(c.id, sem + ' Pasa a Para cotizar.');
       await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [c.id, 'Está para cotizar']);
     }
