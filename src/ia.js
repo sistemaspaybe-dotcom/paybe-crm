@@ -512,13 +512,12 @@ async function ponerSemaforo(casoId, R) {
     const col = await q('select nombre, semaforo from destinos where caso_id=$1 and semaforo is not null order by id', [c.id]);
     const sem = 'Semáforo: ' + col.map(x => `${x.nombre} ${{ verde: '🟢', amarillo: '🟡', rojo: '🔴' }[x.semaforo]}`).join(', ') + '.';
     // si los datos vinieron por el chat, antes de cotizar se le manda un resumen para que confirme o sume algo
-    // 14/12 (call con Sol): sin resumen para confirmar (menos mensajes); con los datos pasa directo a Para cotizar y se le avisa que en 48 h la tiene
-    if (false && c.preguntas_en && !c.resumen_ok && !await one(`select 1 from destinos where caso_id=$1 and semaforo='rojo' and estado<>'descartado'`, [c.id])) {
+    if (c.preguntas_en && !c.resumen_ok && !await one(`select 1 from destinos where caso_id=$1 and semaforo='rojo' and estado<>'descartado'`, [c.id])) {
       await q(`update casos set etapa='confirmando', borrador=null, borrador_tipo=null, actualizado=now() where id=$1`, [c.id]);
       await anotar(c.id, sem + ' Pasa a Confirmando: se le manda el resumen de lo que le vamos a cotizar.');
       await mandarResumen(c.id);
     } else {
-      await q(`update casos set etapa='para_cotizar', resumen_ok=coalesce(resumen_ok, case when preguntas_en is not null then now() end), borrador=null, borrador_tipo=null, actualizado=now() where id=$1`, [c.id]);
+      await q(`update casos set etapa='para_cotizar', borrador=null, borrador_tipo=null, actualizado=now() where id=$1`, [c.id]);
       await anotar(c.id, sem + ' Pasa a Para cotizar.');
       await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [c.id, 'Está para cotizar']);
     }
