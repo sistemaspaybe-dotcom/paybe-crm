@@ -730,7 +730,7 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
       if (!sv.length || sv.some(x => ['Viaje a medida', 'Circuito'].includes(x))) k = await one('update cotizaciones set itin=$1 where id=$2 returning *', [JSON.stringify(require('./itin').inicial(d, ciudadesDe(d), { servicios: reglas.serviciosDe(c), visa: d.visa_tiene === 'tramitamos' || c.visa === 'tramitamos' })), k.id]);
     }
     // planilla todavía sin tocar (sin costos, proveedores ni nombres): se vuelve a armar con lo último del destino
-    if (k.itin && k.itin.v !== 3 && k.estado === 'borrador' && !(k.itin.lineas || k.itin.tramos || []).some(l => l.costo || l.proveedor || l.nombre || l.h))
+    if (k.itin && k.itin.v !== 4 && k.estado === 'borrador' && !(k.itin.lineas || k.itin.tramos || []).some(l => l.costo || l.proveedor || l.nombre || l.h))
       k = await one('update cotizaciones set itin=$1 where id=$2 returning *', [JSON.stringify(require('./itin').inicial(d, ciudadesDe(d), { servicios: reglas.serviciosDe(c), visa: d.visa_tiene === 'tramitamos' || c.visa === 'tramitamos' })), k.id]);
     const R = await reglas.todas(); const grupo = reglas.minimoPara(d.nombre, R.minimos);
     const banco = await q(`select k.*, p.nombre from cotizaciones k left join casos c on c.id=k.caso_id left join personas p on p.id=c.persona_id

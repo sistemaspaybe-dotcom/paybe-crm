@@ -37,30 +37,9 @@ function normalizar(it) {
   return { lineas: L, m_aereo: 5, m_terr: 20, extras: it.extras || '', eleccion: it.eleccion || {} };
 }
 // planilla inicial: el aéreo y un hotel de cada categoría por ciudad, con sus días
-function inicial(d, ciudades, { servicios = [], visa = false } = {}) {
-  const partir = n => String(n || '').split(/\s*(?:[.,;+\/]|\s(?:y|e)\s)\s*/i).map(x => x.trim()).filter(Boolean).map(x => x[0].toUpperCase() + x.slice(1));
-  const cs0 = (ciudades || []).filter(x => x.nombre);
-  // "italia y bcn" son dos lugares: cada uno con sus hoteles
-  const cs = cs0.flatMap(c => { const ps = partir(c.nombre); return ps.length > 1 ? ps.map(n => ({ nombre: n, dias: null })) : [{ ...c, nombre: ps[0] || c.nombre }]; }), L = [];
-  const lista = cs.length ? cs : partir(d.nombre).map(n => ({ nombre: n, dias: null }));
-  if (lista.length === 1 && !lista[0].dias) lista[0].dias = d.dias;
-  // lo que siempre tiene que estar: el vuelo (ida y vuelta, o ida a la primera ciudad y vuelta desde la última),
-  // un hotel por cada noche y cómo se pasa de un lugar al otro
-  const sal = d.salida || 'Buenos Aires', ult = lista[lista.length - 1].nombre;
-  if (lista.length > 1) L.push({ dia: 1, lugar: `${sal} – ${lista[0].nombre}`, tipo: 'Aéreo turista', tramo: 'Ida', por: 'persona' });
-  else L.push({ dia: 1, lugar: `${sal} – ${lista[0].nombre}`, tipo: 'Aéreo turista', tramo: 'Ida y vuelta', por: 'persona' });
-  let dia = 1;
-  lista.forEach((c, j) => { const n = Number(c.dias) || null;
-    if (j > 0) L.push({ dia, lugar: `${lista[j - 1].nombre} – ${c.nombre}`, tipo: 'Traslado', por: 'grupo' });
-    for (const s of ['3', '4', '5']) L.push({ dia, ...(n ? { hasta: dia + n - 1 } : {}), lugar: c.nombre, tipo: `Hotel ${s}★`, por: 'grupo' });
-    dia += n || 1; });
-  if (lista.length > 1) L.push({ dia, lugar: `${ult} – ${sal}`, tipo: 'Aéreo turista', tramo: 'Vuelta', por: 'persona' });
-  // adicionales: la asistencia siempre, y lo que pidió en la consulta (visa, auto, traslados, excursiones…)
-  const ad = new Set(['Asistencia al viajero']);
-  for (const x of servicios) { if (x === 'Visa') ad.add('Visa'); if (x === 'Alquiler de auto') ad.add('Alquiler de auto'); if (x === 'Asistencia al viajero') ad.add('Asistencia al viajero'); }
-  if (visa) ad.add('Visa');
-  for (const t of ad) L.push({ adic: true, dia: 0, lugar: '', tipo: t, por: 'persona', margen: 20 });
-  return { v: 3, lineas: L, m_aereo: 5, m_terr: 20, extras: '', eleccion: {} };
+// planilla inicial: vacía, con una fila para el día 1 (Sol la arma desde cero)
+function inicial() {
+  return { v: 4, lineas: [{ dia: 1, lugar: '', tipo: 'Aéreo turista', tramo: 'Ida y vuelta', por: 'persona', margen: 5 }], m_aereo: 5, m_terr: 20, extras: '', eleccion: {} };
 }
 // para usar una cotización vieja como base: se copia la planilla sin precios (hay que consultarlos de nuevo)
 function sinPrecios(it0) {
@@ -133,7 +112,7 @@ function leer(b) {
     return { dia, ...(hasta && hasta > dia ? { hasta } : {}), lugar: String(b['ln_lugar_' + id] || '').trim(), tipo, ...(tramo ? { tramo } : {}), proveedor: String(b['ln_prov_' + id] || '').trim() || null, nombre: String(b['ln_nombre_' + id] || '').trim() || null,
       costo: num(b['ln_costo_' + id]), ...(String(b['ln_m_' + id] ?? '').trim() !== '' ? { margen: numM(b['ln_m_' + id]) } : {}), por: b['ln_por_' + id] === 'persona' ? 'persona' : 'grupo', ...(link ? { link: /^https?:\/\//i.test(link) ? link : 'https://' + link } : {}), ...(b['ln_el_' + id] ? { elegido: true } : {}) };
   }).filter(l => l.adic || l.lugar || l.proveedor || l.nombre || l.costo).sort((a, b2) => a.dia - b2.dia);
-  return { v: 3, lineas, m_aereo: 5, m_terr: 20, extras: String(b.extras || '').trim(),
+  return { v: 4, lineas, m_aereo: 5, m_terr: 20, extras: String(b.extras || '').trim(),
     eleccion: { aereo: CLASES[b.el_aereo] ? b.el_aereo : b.el_aereo === 'none' ? 'none' : null, est: ESTRELLAS[b.el_est] || b.el_est === 'sin' ? b.el_est : null } };
 }
 
