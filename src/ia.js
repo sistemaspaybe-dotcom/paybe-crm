@@ -255,7 +255,7 @@ ${hilo}
 // no le interesa → "¿qué no te cerró?" → si se puede ajustar, ajustes; si no, Perdido con el motivo
 // cotización por itinerario: las opciones con sus precios (para que la IA entienda cuál elige)
 const opcionesTxt = k => { const IT = require('./itin'), { dinero } = require('./views'), pr = IT.precios(k.itin, k.pax || 1);
-  return 'opciones por persona: ' + [Object.entries(pr.aereo).map(([x, v]) => `aéreo ${IT.CLASES[x]} ${dinero(Math.round(v.p), k.moneda)}`).join(', '), Object.entries(pr.terr).map(([x, v]) => `terrestre ${x}★ ${dinero(Math.round(v.p), k.moneda)}`).join(', ')].filter(Boolean).join(' · '); };
+  return 'opciones por persona: ' + [Object.entries(pr.aereo).map(([x, v]) => `aéreo ${IT.CLASES[x]} ${dinero(Math.round(v.p), k.moneda)}`).join(', '), Object.entries(pr.terr).map(([x, v]) => `terrestre ${x === 'sin' ? '' : x + '★ '}${dinero(Math.round(v.p), k.moneda)}`).join(', ')].filter(Boolean).join(' · '); };
 async function elegirOpcion(k, el) {
   const IT = require('./itin'), it = { ...k.itin, eleccion: { aereo: el.aereo || k.itin.eleccion?.aereo || null, est: el.est || k.itin.eleccion?.est || null } };
   const t = IT.totales(it, k.pax || 1);
