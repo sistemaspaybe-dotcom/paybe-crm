@@ -464,10 +464,10 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
     } else if (c.fase === 'venta' && c.etapa === 'pedir_docs') {
       const M = await reglas.mensajes();
       // teléfono solo si la charla es por Instagram y no lo tenemos; la visa según lo que dijo al cotizar
-      const telefono = !c.whatsapp ? '\n• Un teléfono de contacto' : '';
+      const telefono = !c.whatsapp && chat?.canal !== 'whatsapp' ? '\n• Un teléfono de contacto' : '';
       const vt = ds.filter(d => d.visa_necesita && !['descartado', 'no_eligio'].includes(d.estado)).map(d => d.visa_tiene);
       const visa = vt.includes('tiene') || c.visa === 'tiene' ? '\n• La visa de cada pasajero (nos contaron que ya la tienen)' : vt.includes('tramitamos') || c.visa === 'tramitamos' ? '\n• Para la visa, que la tramitamos nosotros, con el pasaporte alcanza: si necesitamos algo más te avisamos' : '';
-      const texto = reglas.completar(M.pedir_docs, { nombre: reglas.primerNombre(c.nombre), destino: ds.find(d => d.estado === 'eligio')?.nombre || c.destino || 'el viaje', telefono, visa });
+      const texto = reglas.completar(M.pedir_docs, { nombre: reglas.primerNombre(c.nombre), destino: ds.find(d => d.estado === 'eligio')?.nombre || c.destino || 'el viaje', telefono, visa, menores: +c.menores > 0 ? '\n• Como viajan menores: la partida de nacimiento de cada uno y, si no viajan con ambos padres, la autorización de viaje' : '' });
       proximo = `<div class="card" style="border:2px solid var(--verde)"><div class="row" style="justify-content:space-between"><h2 style="margin:0">👉 Próximo paso: pedirles la documentación</h2><span class="chip ve">Pedir documentación</span></div>
         <p style="margin-top:8px">Un solo mensaje con todo lo que necesitamos de cada pasajero${esperados ? ` (viajan ${esperados})` : ''}. Lo podés editar antes de mandarlo; el texto base se cambia en Ajustes → Mensajes.</p>
         <form method=post action=/caso/${c.id}/docs_pedidos style="margin-top:10px"><textarea name=texto id=msg_docs rows=10>${esc(texto)}</textarea>
