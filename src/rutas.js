@@ -76,6 +76,8 @@ const fechasProp = (k, d = k) => {
   if (k.sale && k.vuelve) { const n = Math.round((new Date(k.vuelve) - new Date(k.sale)) / 864e5); return `Del ${f(k.sale)} al ${f(k.vuelve)}${n > 0 ? ` · ${n} noches` : ''}`; }
   return [d.fechas, d.dias && !/noches/.test(d.fechas || '') ? d.dias + ' noches' : ''].filter(Boolean).join(' · ');
 };
+// las ciudades de un destino (si no están cargadas, salen del nombre: "Roma + París")
+const ciudadesDe = d => Array.isArray(d.ciudades) && d.ciudades.length ? d.ciudades : String(d.nombre || '').split(/\s*\+\s*/).filter(Boolean).map(n => ({ nombre: n, dias: '' }));
 module.exports = function (app, { wrap, page, log, hace }) {
   app.locals.guardarArchivo = guardarArchivo;
 
@@ -326,7 +328,7 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
       const linea = (i, neto) => { const pp = ppItem(i, n), ex = extrasItem(i);
         return `<div style="padding:2px 0"><b>${esc(i.detalle || i.item)}</b>${i.proveedor ? ` <span class=mut>· ${esc(i.proveedor)}</span>` : ''}${i.link ? ` <a href="${esc(i.link)}" target=_blank rel=noopener>↗</a>` : ''}${ex ? `<div style="font-size:13px">${esc(ex)}</div>` : ''}${!Number(i.costo) ? '' : `<div class=mut style="font-size:13px">${neto ? `Costo neto ${dinero(pp.c * n, kOk.moneda)} (${dinero(pp.c, kOk.moneda)} pp) · ` : ''}Precio ${dinero(pp.p, kOk.moneda)} por persona</div>`}</div>`; };
       const grupo = (re, neto) => inc.filter(i => re.test(i.item || '')).map(i => linea(i, neto)).join('');
-      const RE = { aereo: /a[ée]reo|vuelo|pasaje/i, hotel: /hotel|aloja|posada|resort|caba[ñn]a|departamento|condominio/i, traslado: /traslado/i, asis: /asistencia|seguro/i };
+      const RE = { aereo: /a[ée]reo|vuelo|pasaje/i, hotel: /hotel|aloja|posada|resort|caba[ñn]a|departamento|condominio/i, traslado: /traslado/i, exc: /excursi/i, asis: /asistencia|seguro/i };
       const otros = inc.filter(i => !Object.values(RE).some(r => r.test(i.item || ''))).map(i => linea(i, true)).join('');
       const opc = its.filter(i => i.uso === 'opcional').map(i => linea(i)).join('');
       const si = (l, v) => v ? campo(l, v, true) : ''; // lo que no está incluido no se muestra
@@ -335,7 +337,9 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
         ${campo('Fechas', [fd(kOk.sale || c.sale), fd(kOk.vuelve || c.vuelve)].filter(Boolean).join(' → ') || '<span class=mut>Sin fechas: cargalas en la cotización</span>', true)}
         ${campo('Viajan', esc(n + (n > 1 ? ' pasajeros' : ' pasajero')), true)}
         ${campo('Precio', `${dinero(kOk.precio_pp, kOk.moneda)} por persona · <b>${dinero(Math.round((kOk.precio_pp || 0) * n), kOk.moneda)}</b> en total${kOk.costo_pp ? ` <span class=mut>· costo neto ${dinero(Math.round(kOk.costo_pp * n), kOk.moneda)}</span>` : ''}`, true)}
-        ${si('✈️ Aéreo', grupo(RE.aereo, true))}${si('🏨 Hoteles', grupo(RE.hotel))}${si('🚐 Traslados', grupo(RE.traslado))}${si('🛡️ Asistencia', grupo(RE.asis))}
+        ${kOk.itin ? (() => { const IT = require('./itin'), pr = IT.precios(kOk.itin, n), el = IT.eleccion(kOk.itin, pr);
+          return campo('Opción elegida', `<form method=post action=/cotizacion/${kOk.id}/opcion class=row style="gap:6px;flex-wrap:wrap"><select name=el_aereo style="width:auto"><option value=none>Sin aéreo</option>${Object.keys(pr.aereo).map(x => `<option value=${x}${el.aereo === x ? ' selected' : ''}>${IT.CLASES[x]} · ${dinero(Math.round(pr.aereo[x].p), kOk.moneda)}</option>`).join('')}</select><span>+</span><select name=el_est style="width:auto">${Object.keys(pr.terr).map(x => `<option value=${x}${el.est === x ? ' selected' : ''}>${x}★ · ${dinero(Math.round(pr.terr[x].p), kOk.moneda)}</option>`).join('')}</select><button style="padding:4px 10px;font-size:12px">Cambiar</button></form>`, true); })() : ''}
+        ${si('✈️ Aéreo', grupo(RE.aereo, true))}${si('🏨 Hoteles', grupo(RE.hotel))}${si('🚐 Traslados', grupo(RE.traslado))}${si('🎟️ Excursiones', grupo(RE.exc))}${si('🛡️ Asistencia', grupo(RE.asis))}
         ${si('Además incluye', otros)}${si('Opcionales (aparte)', opc)}${kOk.no_incluye ? campo('No incluye', esc(kOk.no_incluye), true) : ''}</div>`;
     })();
     // un destino escrito con varios lugares juntos ("brasil. tailandia"): se puede dividir en opciones distintas o pasar a un viaje por varios lugares
@@ -707,13 +711,17 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
       k = await one(`insert into cotizaciones(caso_id,destino_id,viaje,viaja,cuantos,version,estado,items,sena_pct,no_incluye,base_id,inicio,quien,mandada,valida_hasta,moneda)
         values($1,$2,$3,$4,$5,$6,'borrador',$7,$8,$9,$10,now(),$11,null,current_date + 3,$12) returning *`,
         [c.id, d.id, d.nombre, d.fechas, c.cuantos, ver, JSON.stringify(base?.items || (d.visa_tiene === 'tramitamos' || c.visa === 'tramitamos' ? [{ item: 'Trámite de visa', detalle: 'Lo gestiona Paybe', uso: 'incluido' }] : [])), base?.sena_pct ?? 50, base?.no_incluye || (d.visa_tiene === 'tramitamos' || c.visa === 'tramitamos' ? 'Comidas no mencionadas, propinas, gastos personales' : 'Comidas no mencionadas, propinas, gastos personales, visa si corresponde'), base?.id || null, req.session.quien, base?.moneda || (reglas.esArgentina(d.nombre) ? 'ARS' : 'USD')]);
+      // viajes armados (a medida, circuito): por itinerario, con aéreo por clase y terrestre por estrellas
+      const ITIN = require('./itin'), sv = reglas.serviciosDe(c), armado = !sv.length || sv.some(x => ['Viaje a medida', 'Circuito'].includes(x));
+      const itin0 = base ? (base.itin ? ITIN.sinPrecios(base.itin) : null) : armado ? ITIN.inicial(d, ciudadesDe(d)) : null;
+      if (itin0) { k = await one('update cotizaciones set itin=$1 where id=$2 returning *', [JSON.stringify(itin0), k.id]); }
       await q(`update destinos set estado='cotizando' where id=$1`, [d.id]);
       if (c.fase === 'lead') await q(`update casos set etapa='cotizando', cotizando_por=$1, cotizando_desde=now(), actualizado=now() where id=$2`, [req.session.quien, c.id]);
       await q(`update avisos set hecho=true where caso_id=$1 and texto='Está para cotizar'`, [c.id]);
       await log(c.id, req.session.quien, `Empezó a cotizar ${d.nombre} (v${ver})${base ? ' usando una cotización guardada como base' : ''}.`);
     } else if (req.query.base) {
       const base = await one('select * from cotizaciones where id=$1', [req.query.base]);
-      if (base) await q('update cotizaciones set items=$1, base_id=$2 where id=$3', [JSON.stringify(base.items || []), base.id, k.id]);
+      if (base) await q('update cotizaciones set items=$1, base_id=$2, itin=$4 where id=$3', [JSON.stringify(base.itin ? [] : base.items || []), base.id, k.id, base.itin ? JSON.stringify(require('./itin').sinPrecios(base.itin)) : null]);
       return res.redirect(`/destino/${d.id}/cotizar`);
     }
     const R = await reglas.todas(); const grupo = reglas.minimoPara(d.nombre, R.minimos);
@@ -748,16 +756,16 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
       const it = b => `<div class=it><span style="min-width:0"><b>${esc(b.viaje)}</b><div class=mut style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc([b.nombre, b.cuantos, est[b.estado] || b.estado].filter(Boolean).join(' · '))}</div></span><span style="text-align:right;white-space:nowrap"><b>${dinero(b.precio_pp, b.moneda)}</b> <span class=mut style="font-size:11px">pp</span><br><a class=u href="/destino/${d.id}/cotizar?base=${b.id}" title="Se copian los ítems y solo actualizás los precios">Usar como base →</a></span></div>`;
       return `<div class="card rel" style="padding:12px 14px"><div class=row style="justify-content:space-between"><b>📚 Cotizaciones parecidas (${banco.length})</b></div>${banco.slice(0, 2).map(it).join('')}${banco.length > 2 ? `<details><summary style="cursor:pointer;font-size:13px;color:#2B5C7A;font-weight:600;margin-top:6px">Ver las ${banco.length - 2} más</summary>${banco.slice(2).map(it).join('')}</details>` : ''}</div>`; })() : ''}</div>
     <form method=post action=/cotizacion/${k.id}>
-    <div class="card"><div class="row" style="justify-content:space-between"><h2>Qué incluye</h2><span class=row><label style="margin:0">Para</label><input name=pax id=pax value="${paxN}" inputmode=numeric style="width:60px;text-align:center"><span class=mut>personas</span><label style="margin:0 0 0 10px">Moneda</label><select name=moneda id=moneda style="width:auto"><option value=USD${mon === 'USD' ? ' selected' : ''}>Dólares</option><option value=ARS${mon === 'ARS' ? ' selected' : ''}>Pesos</option></select></span></div>
+    ${k.itin ? require('./itin').editor(k.itin, { sale: k.sale ? new Date(k.sale).toISOString().slice(0, 10) : (d.fechas_tipo !== 'flexible' && d.desde ? new Date(d.desde).toISOString().slice(0, 10) : null), pax: paxN, mon }) + '<p style="margin:-6px 0 12px;text-align:right"><button name=accion value=modo_items style="font-size:12px;padding:4px 10px" onclick="return confirm(\'¿Armarla por ítems sueltos? Se pierde lo cargado en el itinerario.\')">Armarla por ítems sueltos</button></p>' : `<div class="card"><div class="row" style="justify-content:space-between"><h2>Qué incluye</h2><span class=row><label style="margin:0">Para</label><input name=pax id=pax value="${paxN}" inputmode=numeric style="width:60px;text-align:center"><span class=mut>personas</span><label style="margin:0 0 0 10px">Moneda</label><select name=moneda id=moneda style="width:auto"><option value=USD${mon === 'USD' ? ' selected' : ''}>Dólares</option><option value=ARS${mon === 'ARS' ? ' selected' : ''}>Pesos</option></select></span></div>
     <div style="overflow-x:auto;margin-top:8px"><table style="min-width:820px"><tr><th>Ítem</th><th>Proveedor y link</th><th style="text-align:right">Costo neto</th><th style="text-align:right">Margen %</th><th>Va como</th><th style="text-align:right">Precio</th><th></th></tr>${items.map(fila).join('')}</table></div>
-    <p class=mut>Cada costo va <b>por persona</b> (el aéreo) o <b>por grupo/habitación</b> (el resto): el precio por persona se calcula solo. <b>Incluido</b> suma al precio. <b>Otra opción de alojamiento</b> sale en la propuesta como alternativa al hotel elegido, con su precio. <b>Opcional a sumar</b> sale aparte, con su precio. <b>Interna</b> es solo para ustedes y no sale. Con 🗑 se borra la línea. Hoteles: siempre tarifa cancelable.</p></div>
+    <p class=mut>Cada costo va <b>por persona</b> (el aéreo) o <b>por grupo/habitación</b> (el resto): el precio por persona se calcula solo. <b>Incluido</b> suma al precio. <b>Otra opción de alojamiento</b> sale en la propuesta como alternativa al hotel elegido, con su precio. <b>Opcional a sumar</b> sale aparte, con su precio. <b>Interna</b> es solo para ustedes y no sale. Con 🗑 se borra la línea. Hoteles: siempre tarifa cancelable.</p></div><p style="margin:-6px 0 12px;text-align:right"><button name=accion value=modo_itin style="font-size:12px;padding:4px 10px">🗺️ Armarla por itinerario (3/4/5★ y clases de aéreo)</button></p>`}
     <div class="grid"><div class="card"><h2>Condiciones</h2><div class="f" style="margin-top:8px"><div><label>Sale${d.fechas_tipo === 'flexible' ? ` <span class=mut>(fechas flexibles${d.desde && d.hasta ? ': entre el ' + fechaDia(d.desde) + ' y el ' + fechaDia(d.hasta) + (d.dias ? ', ' + d.dias + (d.dias_max ? ' a ' + d.dias_max : '') + ' noches' : '') : ''}: elegilas acá)</span>` : ''}</label><input type=date name=sale value="${(k.sale || (d.fechas_tipo !== 'flexible' && d.desde)) ? new Date(k.sale || d.desde).toISOString().slice(0, 10) : ''}"></div><div><label>Vuelve</label><input type=date name=vuelve value="${(k.vuelve || (d.fechas_tipo !== 'flexible' && d.hasta)) ? new Date(k.vuelve || d.hasta).toISOString().slice(0, 10) : ''}"></div><div><label>Tarifa válida hasta</label><input type=date name=valida_hasta id=valida value="${k.valida_hasta ? new Date(k.valida_hasta).toISOString().slice(0, 10) : ''}"><div class=row style="margin-top:4px">${[1, 2, 3].map(n => `<button type=button onclick="validez(${n})" style="padding:4px 10px">${n * 24} h</button>`).join('')}</div>${k.valida_hasta ? '' : '<p class=mut style="color:#B84A53">Cargá la fecha de validez de la tarifa nueva.</p>'}</div><div><label>Seña %</label><input name=sena_pct value="${k.sena_pct ?? 50}"></div>
     <div style="grid-column:1/-1"><label>No incluye (sale en la propuesta)</label><input name=no_incluye value="${esc(k.no_incluye)}"></div></div></div>
     <div class="card" id=resumen><h2>Resumen</h2><table><tr><td>Costo neto (por persona)</td><td id=r_costo style="text-align:right"></td></tr><tr><td>Margen</td><td id=r_margen style="text-align:right"></td></tr><tr><td><b>Precio por persona</b></td><td id=r_precio style="text-align:right;font-size:20px;font-weight:700"></td></tr><tr><td><b>Total del viaje</b></td><td id=r_tot style="text-align:right;font-weight:700"></td></tr><tr><td class=mut>Costo neto total</td><td id=r_ctot class=mut style="text-align:right"></td></tr><tr id=f_opc style="display:none"><td class=mut>Opcionales (aparte)</td><td id=r_opc class=mut style="text-align:right"></td></tr></table>
     <div id=r_presu class="aviso" style="margin-top:8px"></div><div id=r_alerta class="aviso rojo" style="display:none">Margen bajo: menos del 10%. Revisalo antes de mandar.</div><div class=mut id=r_total></div></div></div>
     <div class="card row"><button name=accion value=guardar>Guardar</button><button name=accion value=ver>Guardar y ver la propuesta</button>${ig_ok ? `<button class="p" name=accion value=mandar_chat>Mandar por ${chat.nombre}</button>` : ''}<button class="${ig_ok ? '' : 'p'}" name=accion value=mandar_manual>${ig_ok ? 'Ya la mandé por otro lado' : 'Ya la mandé (WhatsApp o la app)'}</button><button name=accion value=confirmada title="Para cargar ventas de antes o que confirmó por otro lado: no se le manda nada">✓ Ya la confirmó → pasar a Oportunidad</button>
     ${chat && !chat.puede ? `<span class=mut>Pasaron más de ${chat.canal === 'instagram' ? '7 días' : '24 h'} desde su último mensaje: ${chat.nombre} no deja mandarla desde el CRM. Abrí la propuesta, copiá el link y mandalo desde la app.</span>` : ''}</div></form>
-    <script>
+    ${k.itin ? require('./itin').script(k.sale ? new Date(k.sale).toISOString().slice(0, 10) : (d.fechas_tipo !== 'flexible' && d.desde ? new Date(d.desde).toISOString().slice(0, 10) : null)) : `<script>
     const presuUSD=${Number(d.presupuesto_usd) || 0};const f=n=>(moneda.value==='ARS'?'$ ':'USD ')+Math.round(n).toLocaleString('es-AR');
     // + en una fila: otra opción de proveedor para el mismo ítem (entra como Alternativa: no suma hasta elegirla)
     let nFila=Math.max(...[...document.querySelectorAll('input[name^=item_]')].map(i=>+i.name.slice(5)))+1;
@@ -772,7 +780,7 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
     r_presu.style.display=presu&&p?'':'none';r_presu.className='aviso'+(p>presu?' rojo':'');r_presu.textContent=p<=presu?'Dentro del presupuesto ('+f(presu)+') ✓':'Pasa el presupuesto ('+f(presu)+') por '+f(p-presu);
     r_total.textContent=p?'Seña: '+f(p*(parseFloat(document.querySelector('[name=sena_pct]').value)||0)/100)+' por persona':''}
     document.addEventListener('input',calc);document.addEventListener('change',calc);calc();
-    </script>`, '/leads');
+    </script>`}`, '/leads');
   }));
 
   const marcarMandada = async (req, kk, c, d, por = 'a mano') => {
@@ -859,7 +867,15 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
 
   app.post('/cotizacion/:id', wrap(async (req, res) => {
     const b = req.body, k = await one('select * from cotizaciones where id=$1', [req.params.id]); if (!k) return res.status(404).send('No existe');
+    const ITIN = require('./itin');
+    if (b.accion === 'modo_items') { await q('update cotizaciones set itin=null where id=$1', [k.id]); return res.redirect(`/destino/${k.destino_id}/cotizar`); }
+    if (b.accion === 'modo_itin') { const d0 = await one('select * from destinos where id=$1', [k.destino_id]); await q('update cotizaciones set itin=$1 where id=$2', [JSON.stringify(ITIN.inicial(d0, ciudadesDe(d0))), k.id]); return res.redirect(`/destino/${k.destino_id}/cotizar`); }
     const items = [];
+    let itin = null;
+    if (b.modo_itin) { // por itinerario: los ítems salen del itinerario y de la opción elegida
+      itin = ITIN.leer(b);
+      items.push(...ITIN.items(itin, Math.max(parseInt(b.pax) || k.pax || 1, 1)));
+    } else {
     const nums = Object.keys(b).map(x => (x.match(/^item_(\d+)$/) || [])[1]).filter(Boolean).map(Number).sort((x, y) => x - y);
     for (const k of Object.keys(b)) if (Array.isArray(b[k]) && /^(item|detalle|proveedor|link|costo|margen|uso|por|regimen|vuelo|carry|valija)_\d+$/.test(k)) b[k] = b[k][0];
     for (const n of nums) {
@@ -868,9 +884,10 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
       const link = String(b['link_' + n] || '').trim(); if (link) it.link = /^https?:\/\//i.test(link) ? link : 'https://' + link;
       if (it.item || it.costo) items.push(it);
     }
+    }
     const pax = Math.max(parseInt(b.pax) || k.pax || 1, 1);
-    const t = totales(items, pax);
-    await q('update cotizaciones set pax=$1 where id=$2', [pax, k.id]);
+    const t = itin ? ITIN.totales(itin, pax) : totales(items, pax);
+    await q('update cotizaciones set pax=$1, itin=$3 where id=$2', [pax, k.id, itin ? JSON.stringify(itin) : null]);
     await q(`update cotizaciones set items=$1, costo_pp=$2, precio_pp=$3, margen=$4, valida_hasta=$5, sena_pct=$6, no_incluye=$7, detalle=$8, moneda=$9, sale=$11, vuelve=$12 where id=$10`,
       [JSON.stringify(items), t.costo, t.precio, t.pct, n2(b.valida_hasta), n2(b.sena_pct) ?? 50, n2(b.no_incluye), items.filter(i => (i.uso || 'incluido') === 'incluido').map(i => i.item).join(' · '), b.moneda === 'ARS' ? 'ARS' : 'USD', k.id, /^\d{4}-\d{2}-\d{2}$/.test(b.sale || '') ? b.sale : null, /^\d{4}-\d{2}-\d{2}$/.test(b.vuelve || '') ? b.vuelve : null]);
     if (!k.token) await q('update cotizaciones set token=$1 where id=$2', [crypto.randomBytes(12).toString('hex'), k.id]);
@@ -935,6 +952,15 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
     res.redirect('/caso/' + c.id + (req.body.volver === 'rel' ? '?tab=rel' : '#pasajeros'));
   }));
   // la familia del titular (cabeza de familia y los suyos) viaja entera
+  // cambiar la opción elegida de una cotización por itinerario (clase de aéreo + estrellas): se recalculan el precio y los ítems
+  app.post('/cotizacion/:id/opcion', wrap(async (req, res) => {
+    const k = await one('select * from cotizaciones where id=$1', [req.params.id]); if (!k?.itin) return res.redirect('/');
+    const IT = require('./itin'), it = { ...k.itin, eleccion: { aereo: IT.CLASES[req.body.el_aereo] ? req.body.el_aereo : 'none', est: IT.ESTRELLAS[req.body.el_est] ? req.body.el_est : null } };
+    const t = IT.totales(it, k.pax || 1);
+    await q('update cotizaciones set itin=$1, items=$2, costo_pp=$3, precio_pp=$4, margen=$5 where id=$6', [JSON.stringify(it), JSON.stringify(IT.items(it, k.pax || 1)), t.costo, t.precio, t.pct, k.id]);
+    await log(k.caso_id, req.session.quien, `Opción elegida: ${IT.nombreEleccion(it, k.pax || 1)} · ${dinero(t.precio, k.moneda)} por persona.`);
+    res.redirect('/caso/' + k.caso_id);
+  }));
   app.post('/destino/:id/dividir', wrap(async (req, res) => {
     const d = await one('select * from destinos where id=$1', [req.params.id]); if (!d) return res.redirect('/');
     const partes = [].concat(req.body.parte || []).map(x => String(x).trim()).filter(Boolean);
@@ -1134,11 +1160,11 @@ module.exports.publica = function (app, { wrap }) {
 <div class=hoja><img src="/logo.png" alt="Paybe Turismo" style="height:56px" onerror="this.outerHTML='<b style=color:#2B5C7A>paybe turismo</b>'">
 <h1>${esc(k.destino || k.viaje)}${k.nombre ? ' para ' + esc(String(k.nombre).replace(/^@/, '').split(' ')[0]) : ''}</h1>
 <p class=mut>${[fechasProp(k), k.cuantos, k.salida ? 'saliendo desde ' + k.salida : ''].filter(Boolean).map(esc).join(' · ')}</p>
-<h3>Qué incluye</h3><ul>${items.map(i => linea(i) + '</li>').join('')}</ul>
+${k.itin ? require('./itin').cliente(k.itin, k, $) : `<h3>Qué incluye</h3><ul>${items.map(i => linea(i) + '</li>').join('')}</ul>
 <p class=precio>${$(k.precio_pp)} <span class=mut>por persona</span></p>${personas > 1 ? `<p style="margin-top:-12px"><b>Total del viaje (${personas} personas): ${$(plata(k.precio_pp * personas))}</b></p>` : ''}
 ${otrosHoteles.length ? `<h3>Otras opciones de alojamiento</h3><p class=mut style="margin-top:-8px">Si preferís alguno de estos, lo cambiamos por el que está incluido.</p><ul>${otrosHoteles.map(i => linea(i) + ` · el viaje queda en <b>${$(Number(k.precio_pp || 0) - items.filter(x => esHotel(x.item)).reduce((a, x) => a + pv(x), 0) + pv(i))}</b> por persona</li>`).join('')}</ul>` : ''}
-${opcionales.length ? `<h3>Opcionales</h3><p class=mut style="margin-top:-8px">Se pueden sumar, no están en el precio.</p><ul>${opcionales.map(i => linea(i) + ` · ${$(pv(i))} por persona</li>`).join('')}</ul>` : ''}
-<p><b>Para reservar:</b> una seña del ${k.sena_pct ?? 50}% = <b>${$(Math.round((k.precio_pp || 0) * (k.sena_pct ?? 50) / 100) * personas)}</b>${personas > 1 ? ` (${$(Math.round((k.precio_pp || 0) * (k.sena_pct ?? 50) / 100))} por persona)` : ''}. El resto, en las cuotas que quieras, hasta 30 días antes de salir.${k.valida_hasta ? ` Tarifa válida hasta el ${new Date(k.valida_hasta).toLocaleDateString('es-AR', { day: 'numeric', month: 'long', timeZone: 'UTC' })} o hasta agotar stock.` : ''}</p>
+${opcionales.length ? `<h3>Opcionales</h3><p class=mut style="margin-top:-8px">Se pueden sumar, no están en el precio.</p><ul>${opcionales.map(i => linea(i) + ` · ${$(pv(i))} por persona</li>`).join('')}</ul>` : ''}`}
+${k.itin ? `<p><b>Para reservar:</b> una seña del ${k.sena_pct ?? 50}% del total de la opción que elijas. El resto, en las cuotas que quieras, hasta 30 días antes de salir.${k.valida_hasta ? ` Tarifa válida hasta el ${fechaDia(k.valida_hasta)} o hasta agotar stock.` : ''}</p>` : `<p><b>Para reservar:</b> una seña del ${k.sena_pct ?? 50}% = <b>${$(Math.round((k.precio_pp || 0) * (k.sena_pct ?? 50) / 100) * personas)}</b>${personas > 1 ? ` (${$(Math.round((k.precio_pp || 0) * (k.sena_pct ?? 50) / 100))} por persona)` : ''}. El resto, en las cuotas que quieras, hasta 30 días antes de salir.${k.valida_hasta ? ` Tarifa válida hasta el ${new Date(k.valida_hasta).toLocaleDateString('es-AR', { day: 'numeric', month: 'long', timeZone: 'UTC' })} o hasta agotar stock.` : ''}</p>`}
 ${k.no_incluye ? `<p class=mut>No incluye: ${esc(k.no_incluye)}.</p>` : ''}
 ${bases ? `<h3>Bases y condiciones</h3><p class=mut>${esc(bases)}</p>` : ''}
 <p class=mut>Paybe Turismo · 40 años armando viajes · EVT 6263 · Av. Fleming 1897, Martínez · @paybe.turismo</p>
