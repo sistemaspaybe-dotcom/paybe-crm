@@ -81,7 +81,7 @@ pre{white-space:pre-wrap;font:inherit;margin:0}
 `;
 function layout(titulo, body, { quien, activo } = {}) {
   const tabs = [['/', 'Inicio'], ['/leads', 'Leads'], ['/oportunidades', 'Oportunidades'], ['/ventas', 'Clientes'], ['/recordatorios', 'Recordatorios'], ['/grupos', 'Grupos'], ['/personas', 'Personas'], ['/cotizaciones', 'Cotizaciones'], ['/dashboards', 'Dashboards'], ['/ajustes', 'Ajustes']];
-  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(titulo)} · Paybe</title>
+  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(titulo)} · Paybe</title><link rel="icon" type="image/png" href="/favicon.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&family=Newsreader:wght@400;500&display=swap" rel="stylesheet"><style>${CSS}</style></head><body>
 ${process.env.STAGING === 'true' ? '<div style="background:#8A5A00;color:#fff;text-align:center;font-weight:700;padding:6px">STAGING · entorno de prueba: nada de esto le llega a clientes</div>' : ''}<nav><a href="/" style="display:flex;align-items:center;gap:8px;padding:0"><img src="/logo.png" alt="" style="height:38px" onerror="this.remove()"></a>${tabs.map(([h, t]) => `<a href="${h}" class="${activo === h ? 'on' : ''}">${t}</a>`).join('')}<span class="sp"></span><a class="btn p" href="/nuevo">+ Agregar lead</a><span class="mut">${esc(quien || '')} · <a href="/salir">salir</a></span></nav>
 <main>${body}</main>${FECHAS_JS}</body></html>`;

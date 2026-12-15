@@ -310,7 +310,7 @@ app.post('/caso/:id/baja', wrap(async (req, res) => {
   await q(`update destinos set estado='descartado' where caso_id=$1 and estado not in ('eligio','no_eligio','descartado')`, [c.id]);
   await log(c.id, req.session.quien, `Perdido (${FASES[c.fase].nombre}): ${req.body.motivo}.`); res.redirect('/caso/' + c.id);
 }));
-app.post('/caso/:id/reserva', wrap(async (req, res) => { await q('insert into reservas(caso_id,servicio) values($1,$2)', [req.params.id, req.body.servicio]); res.redirect('/caso/' + req.params.id + '#reservar'); }));
+app.post('/caso/:id/reserva', wrap(async (req, res) => { const t = ['Aéreo', 'Hotel', 'Traslado', 'Excursión', 'Asistencia', 'Otro'].includes(req.body.tipo) ? req.body.tipo : 'Otro'; await q('insert into reservas(caso_id,servicio,tipo) values($1,$2,$3)', [req.params.id, `${t} · ${String(req.body.servicio || '').trim()}`, t]); res.redirect('/caso/' + req.params.id + '#reservar'); }));
 app.post('/reserva/:id/toggle', wrap(async (req, res) => {
   const cod = String(req.body.codigo || '').trim();
   const r = await one(`update reservas set estado=case when estado='confirmada' then 'pendiente' else 'confirmada' end, codigo=coalesce(nullif($2,''), codigo), reservada_en=case when estado='confirmada' then null else now() end where id=$1 returning *`, [req.params.id, cod]);
@@ -318,6 +318,7 @@ app.post('/reserva/:id/toggle', wrap(async (req, res) => {
   res.redirect('/caso/' + r.caso_id + '#reservar');
 }));
 require('./src/viaje').rutas(app, { wrap, log });
+require('./src/reservas').rutas(app, { wrap, log });
 require('./src/rutas')(app, { wrap, page, log, hace });
 require('./src/grupos')(app, { wrap, page, log });
 // acciones de etapa

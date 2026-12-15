@@ -137,6 +137,15 @@ alter table casos add column if not exists prop_vueltas int;
 alter table cotizaciones add column if not exists pax int;
 alter table pagos add column if not exists tipo_cambio numeric; -- pesos por dólar, cuando se paga en otra moneda que la del viaje
 alter table pagos add column if not exists nota text;
+alter table reservas add column if not exists tipo text;
+alter table reservas add column if not exists dia int;
+alter table reservas add column if not exists hasta int;
+alter table reservas add column if not exists f1 text;
+alter table reservas add column if not exists f2 text;
+alter table reservas add column if not exists hora text;
+alter table reservas add column if not exists hora2 text;
+alter table reservas add column if not exists reservada_por text;
+update reservas set tipo=split_part(servicio,' · ',1), dia=coalesce((regexp_match(servicio,'d[ií]as? (\d+)'))[1]::int, dia), hasta=coalesce((regexp_match(servicio,'d[ií]as \d+ a (\d+)'))[1]::int, hasta) where tipo is null;
 alter table casos add column if not exists prueba boolean; -- lead de prueba: no cuenta en los dashboards y se borra con 'Borrar las pruebas' en Ajustes
 alter table cotizaciones add column if not exists itin jsonb; -- cotización por itinerario: tramos, aéreo por clase y terrestre por estrellas (ver src/itin.js)
 alter table casos add column if not exists presu_preguntado boolean; -- el bot ya le preguntó el presupuesto aproximado (se pregunta una vez; si no sabe, se sigue igual)
