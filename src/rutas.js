@@ -104,7 +104,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
       q('select id, pago_id, nombre from comprobantes where caso_id=$1 order by id', [c.id]),
       q(`select p.*, (select coalesce(json_agg(json_build_object('id',d.id,'tipo',d.tipo,'nombre',d.nombre,'vence',d.vence,'legible',d.legible) order by d.id),'[]') from documentos d where d.persona_id=p.id) docs
          from caso_pasajeros cp join personas p on p.id=cp.persona_id where cp.caso_id=$1 order by cp.creado`, [c.id]),
-      q('select * from reservas where caso_id=$1 order by id', [c.id]),
+      q('select * from reservas where caso_id=$1 order by coalesce(dia, 999), id', [c.id]),
       q('select * from cotizaciones where caso_id=$1 order by destino_id, version, id', [c.id]),
       q('select * from (select * from mensajes where caso_id=$1 order by creado desc limit 60) m order by creado', [c.id]),
       q('select * from destinos where caso_id=$1 order by id', [c.id]),
@@ -118,7 +118,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
         { // para reservar: con el día y la fecha (con el año, para no reservar un año mal)
           const f = n => k.sale ? require('./itin').fechaL(new Date(new Date(k.sale).getTime() + (n - 1) * 864e5).toISOString().slice(0, 10)) : '';
           const cuando = i.dia ? (i.hasta ? `días ${i.dia} a ${i.hasta}${k.sale ? ` (${f(i.dia)} al ${f(i.hasta + 1)})` : ''}` : `día ${i.dia}${k.sale ? ` (${f(i.dia)})` : ''}`) : '';
-          reservas.push(await one('insert into reservas(caso_id,servicio,proveedor,link) values($1,$2,$3,$4) returning *', [c.id, [i.item, i.detalle, cuando].filter(Boolean).join(' · '), i.proveedor || null, i.link || null])); }
+          reservas.push(await one('insert into reservas(caso_id,servicio,proveedor,link,tipo,dia,hasta) values($1,$2,$3,$4,$5,$6,$7) returning *', [c.id, [i.item, i.detalle, cuando].filter(Boolean).join(' · '), i.proveedor || null, i.link || null, i.item, i.dia || null, i.hasta || null])); }
     }
 
     // barra de etapas
@@ -478,14 +478,7 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
         <p style="margin:8px 0 10px">Cargá cada pasajero abajo y subí su pasaporte o DNI (y lo que haga falta) a medida que llegan.${faltanDocs ? ` <b style="color:#B84A53">Falta${faltanDocs > 1 ? 'n' : ''} ${faltanDocs} pasajero${faltanDocs > 1 ? 's' : ''} con documento.</b>` : ' <b style="color:var(--verde)">✓ Están todos.</b>'}</p>
         <div class="row">${acc}</div>${faltanDocs ? '<p class=mut style="margin-top:6px;font-size:13px">Podés pasar igual a Reservando si ya tenés lo necesario para reservar.</p>' : ''}</div>`;
     } else if (c.fase === 'venta' && c.etapa === 'reservando') {
-      const hechas = reservas.filter(r => r.estado === 'confirmada').length, todas = reservas.length && hechas === reservas.length;
-      proximo = `<div class="card" id=reservar style="border:2px solid var(--verde)"><div class="row" style="justify-content:space-between"><h2 style="margin:0">👉 Próximo paso: reservar todo</h2><span class="chip ${todas ? 've' : 'op'}">${hechas} de ${reservas.length} reservado${reservas.length === 1 ? '' : 's'}</span></div>
-        <p style="margin:8px 0 4px">Sale de lo incluido en la cotización aceptada. Reservá cada cosa con su proveedor, anotá el código y marcala.</p>
-        ${reservas.map(r => `<form method=post action=/reserva/${r.id}/toggle class=row style="justify-content:space-between;gap:8px;padding:10px 12px;border:1px solid ${r.estado === 'confirmada' ? '#BFDCC9' : '#F0E6E1'};background:${r.estado === 'confirmada' ? '#F3FAF5' : '#fff'};border-radius:10px;margin-top:6px">
-          <span><b>${r.estado === 'confirmada' ? '✓ ' : ''}${esc(r.servicio)}</b>${r.proveedor ? ` <span class=mut>· ${esc(r.proveedor)}</span>` : ''}${/^https?:/.test(r.link || '') ? ` <a href="${esc(r.link)}" target=_blank rel=noopener>↗</a>` : ''}${r.codigo && r.estado === 'confirmada' ? ` <span class="chip ve">Código ${esc(r.codigo)}</span>` : ''}</span>
-          <span class=row style="gap:6px">${r.estado === 'confirmada' ? `<button style="font-size:12px;padding:4px 10px">Desmarcar</button>` : `<input name=codigo placeholder="Código / localizador" style="width:180px"><button class="g">Reservado ✓</button>`}</span></form>`).join('')}
-        <form method=post action=/caso/${c.id}/reserva class=row style="gap:6px;margin-top:8px"><input name=servicio placeholder="Agregar algo más para reservar (ej. seguro, excursión)" required style="flex:1"><button>+ Agregar</button></form>
-        <div class=row style="margin-top:12px;gap:8px;align-items:center">${acc.replace('class="g"', todas ? 'class="p"' : 'class=""')}${todas ? '' : '<span class=mut>Cuando esté todo reservado, pasá a Saldo.</span>'}</div></div>`;
+      proximo = require('./reservas').tarjeta(c, reservas, cots.find(x => x.estado === 'aceptada'), pasajeros, acc, req.query.paso);
     } else if (acc) {
       proximo = `<div class="card" style="border:2px solid var(--verde)"><h2 style="margin:0">👉 Próximo paso</h2><p style="margin:6px 0 10px">${esc(GUIA[c.etapa] || '')}</p><div class="row">${acc}</div></div>`;
     }
@@ -1289,7 +1282,7 @@ module.exports.publica = function (app, { wrap }) {
     const bases = await reglas.leer('bases');
     const $ = n => dinero(n, k.moneda);
     const personas = k.pax || String(k.cuantos || '').match(/\d+/g)?.reduce((a, x) => a + Number(x), 0) || 1;
-    res.send(`<!doctype html><html lang=es><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>${esc(k.destino || k.viaje)} · Paybe Turismo</title>
+    res.send(`<!doctype html><html lang=es><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>${esc(k.destino || k.viaje)} · Paybe Turismo</title><link rel="icon" type="image/png" href="/favicon.png">
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&family=Newsreader:wght@400;500&display=swap" rel="stylesheet">
 <style>body{margin:0;background:#FBF0EC;color:#1F3A4D;font:15px/1.5 Figtree,system-ui,sans-serif}.hoja{max-width:720px;margin:24px auto;background:#fff;padding:40px;border-radius:12px}h1{font:500 34px Newsreader,Georgia,serif;margin:8px 0}li{margin:6px 0}.precio{font-size:28px;font-weight:700}.mut{color:#5A6670;font-size:13px}button{font:inherit;font-weight:700;background:#D8626B;color:#fff;border:0;border-radius:10px;padding:10px 16px;cursor:pointer}@media print{body{background:#fff}.hoja{margin:0;border-radius:0}.np{display:none}}</style></head><body>
 <div class=hoja><img src="/logo.png" alt="Paybe Turismo" style="height:56px" onerror="this.outerHTML='<b style=color:#2B5C7A>paybe turismo</b>'">
