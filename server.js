@@ -210,6 +210,7 @@ app.get('/nuevo', (req, res) => req.query.oficina ? page(req, res, 'Visita a la 
 <div><label>Fechas</label><select name=ftipo onchange="const f=this.value==='flexible';document.getElementById('lD').textContent=f?'Puede viajar desde el':'Sale';document.getElementById('lH').textContent=f?'hasta el':'Vuelve'"><option value=fijas>Fijas</option><option value=flexible>Flexibles (puede viajar entre dos fechas)</option></select></div>
 <div><label id=lD>Sale</label><input type=date name=desde></div><div><label id=lH>Vuelve</label><input type=date name=hasta></div><div><label>Noches (de… a…)</label><span class=row style="gap:6px;flex-wrap:nowrap"><input name=dias inputmode=numeric placeholder="8" style="min-width:0"><span class=mut>a</span><input name=dias_max inputmode=numeric placeholder="10" style="min-width:0"></span></div></div>
 <div style="margin-top:12px"><label>Tipo de consulta <span class=mut>(se pueden elegir varios)</span></label><div class=row style="gap:6px 14px;flex-wrap:wrap;padding:6px 0">${reglas.ORDEN_TIPOS.map(o => `<label style="display:flex;gap:6px;align-items:center;margin:0;font-weight:500"><input type=checkbox name=servicio value="${o}" style="width:auto"> ${o}</label>`).join('')}</div></div>
+<label style="display:flex;gap:8px;align-items:center;margin:10px 0 0;font-weight:500"><input type=checkbox name=prueba value=1 style="width:auto"> 🧪 Es una prueba (no cuenta en los dashboards y después se borra junto con las otras pruebas desde Ajustes)</label>
 <label style="display:flex;gap:8px;align-items:center;margin:10px 0 0;font-weight:500"><input type=checkbox name=confirmada value=1 style="width:auto"> Es una venta ya confirmada (de antes o por otro lado): el bot no le escribe y vas directo a cargar la cotización que aceptó</label>
 <p><button class="p">Crear lead</button></p></form>${require('./src/contacto').JS}
 <script>function otroDestino(v){const w=document.getElementById('dests'),i=document.createElement('input');i.name='destino';i.placeholder='Otra opción, ej. Japón';i.style.marginTop='6px';if(v)i.value=v;w.appendChild(i);i.focus();return i}
@@ -268,6 +269,7 @@ app.post('/nuevo', wrap(async (req, res) => {
     if (fechas) await q('update casos set fechas=$1 where id=$2', [fechas, c.id]);
   }
   if (b.origen === 'Oficina') for (const op of opciones) await q('insert into destinos(caso_id,nombre) values($1,$2)', [c.id, op]);
+  if (b.prueba) await q('update casos set prueba=true where id=$1', [c.id]);
   if (EQUIPO.includes(b.atendio)) await q('update casos set responsable=$1 where id=$2', [b.atendio, c.id]);
   else if (EQUIPO.includes(req.session.quien)) await q('update casos set responsable=coalesce(responsable,$1) where id=$2', [req.session.quien, c.id]); // lo lleva quien lo cargó
   if (b.confirmada) { // venta de antes: sin preguntas ni mensajes del bot; se carga la cotización y se pasa con "Ya la confirmó"
@@ -422,17 +424,17 @@ app.post('/cotizaciones/:id/resultado', wrap(async (req, res) => { await q('upda
 
 // ---- dashboards ----
 app.get('/dashboards', wrap(async (req, res) => {
-  const f = await q(`select fase, etapa, count(*)::int n from casos where motivo_baja is distinct from 'No es consulta' group by 1,2`);
+  const f = await q(`select fase, etapa, count(*)::int n from casos where motivo_baja is distinct from 'No es consulta' and not coalesce(prueba,false) group by 1,2`);
   const n = (fase, etapa) => f.filter(r => r.fase === fase && (!etapa || r.etapa === etapa)).reduce((s, r) => s + r.n, 0);
-  const motivos = await q(`select motivo_baja m, baja_desde d, count(*)::int n from casos where fase='baja' and motivo_baja<>'No es consulta' group by 1,2 order by 3 desc`);
-  const dondeCaen = await q(`select baja_desde f, baja_etapa e, count(*)::int n from casos where fase='baja' and coalesce(motivo_baja,'')<>'No es consulta' group by 1,2 order by 3 desc`);
-  const origen = await q(`select coalesce(p.origen,'—') o, count(*)::int n, count(*) filter (where c.fase='venta')::int ventas from casos c join personas p on p.id=c.persona_id group by 1 order by 2 desc`);
-  const sem = await one(`select count(*) filter (where creado > now()-interval '7 days')::int consultas from casos`);
+  const motivos = await q(`select motivo_baja m, baja_desde d, count(*)::int n from casos where fase='baja' and motivo_baja<>'No es consulta' and not coalesce(prueba,false) group by 1,2 order by 3 desc`);
+  const dondeCaen = await q(`select baja_desde f, baja_etapa e, count(*)::int n from casos where fase='baja' and coalesce(motivo_baja,'')<>'No es consulta' and not coalesce(prueba,false) group by 1,2 order by 3 desc`);
+  const origen = await q(`select coalesce(p.origen,'—') o, count(*)::int n, count(*) filter (where c.fase='venta')::int ventas from casos c join personas p on p.id=c.persona_id where not coalesce(c.prueba,false) group by 1 order by 2 desc`);
+  const sem = await one(`select count(*) filter (where creado > now()-interval '7 days')::int consultas from casos where not coalesce(prueba,false)`);
   const cot = await one(`select count(*)::int n, count(*) filter (where resultado='vendió')::int v from cotizaciones where mandada > current_date-7`);
   const tot = n('lead') + n('oportunidad') + n('venta') + n('baja') || 1;
   // leads que llegaron a "para cotizar" sin que nadie del equipo les escribiera a mano: todo lo hizo el bot
   const au = await one(`with l as (select c.id, c.resumen_ok, not exists (select 1 from mensajes m where m.caso_id=c.id and not m.entrante and m.auto is null and m.creado <= c.resumen_ok) solo
-      from casos c where c.resumen_ok is not null and not coalesce(c.sin_bot,false) and exists (select 1 from mensajes m where m.caso_id=c.id and m.entrante))
+      from casos c where c.resumen_ok is not null and not coalesce(c.sin_bot,false) and not coalesce(c.prueba,false) and exists (select 1 from mensajes m where m.caso_id=c.id and m.entrante))
     select count(*) filter (where solo)::int auto, count(*)::int todos, count(*) filter (where solo and resumen_ok > now()-interval '7 days')::int auto7, count(*) filter (where resumen_ok > now()-interval '7 days')::int todos7,
       count(*) filter (where solo and resumen_ok > now()-interval '30 days')::int auto30, count(*) filter (where resumen_ok > now()-interval '30 days')::int todos30 from l`);
   const minLead = Number((await one(`select valor from ajustes where clave='min_por_lead'`))?.valor) || 20;
