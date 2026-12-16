@@ -309,7 +309,7 @@ async function alCatalogo(r, k) {
     on conflict (lower(tipo), lower(nombre), lower(coalesce(ciudad,''))) do update set categoria=coalesce(excluded.categoria, catalogo.categoria), proveedor=coalesce(excluded.proveedor, catalogo.proveedor), link=coalesce(excluded.link, catalogo.link),
       costo=coalesce(excluded.costo, catalogo.costo), moneda=excluded.moneda, unidad=excluded.unidad, costo_unidad=coalesce(excluded.costo_unidad, catalogo.costo_unidad), nota=coalesce(excluded.nota, catalogo.nota),
       veces=catalogo.veces + 1, ultimo_caso=excluded.ultimo_caso, actualizado=now()`,
-    [base, nombre, ciudad, categoria, agencia, /^https?:/.test(r.link || '') ? r.link : null, r.costo, k?.moneda || 'USD', unidad, cu, r.nota || null, r.caso_id]);
+    [base, nombre, ciudad, categoria, agencia, /^https?:\/\/\S+$/.test(r.link || '') ? r.link : null, r.costo, k?.moneda || 'USD', unidad, cu, r.nota || null, r.caso_id]);
 }
 
 function rutas(app, { wrap, log, page }) {
@@ -323,14 +323,22 @@ function rutas(app, { wrap, log, page }) {
     const b = String(req.query.q || '').trim(), t = String(req.query.tipo || '');
     const filas = await q(`select * from catalogo where ($1 = '' or nombre ilike '%'||$1||'%' or ciudad ilike '%'||$1||'%' or proveedor ilike '%'||$1||'%') and ($2 = '' or tipo = $2) order by tipo, ciudad nulls last, nombre`, [b, t]);
     const tipos = (await q('select tipo, count(*)::int n from catalogo group by tipo order by tipo'));
-    const ICO = { Hotel: '🏨', Traslado: '🚐', Tren: '🚆', Ferry: '⛴️', Bus: '🚌', Auto: '🚗', 'Excursión': '🎟️', Asistencia: '🛡️', Otro: '•' };
-    const th = 'style="text-align:left;padding:6px 8px;border-bottom:2px solid #E1E5EA;font-size:12px;color:#6B7580;text-transform:uppercase"', td = 'style="padding:7px 8px;border-bottom:1px solid #F0F2F4;vertical-align:top"';
-    page(req, res, 'Catálogo', `<h1>Catálogo</h1><p class=mut>Todo lo que ya reservaron (hoteles, traslados, excursiones, asistencias) queda guardado acá solo, con el último costo. Sirve para la próxima cotización.</p>
-      <form class=row style="gap:8px;margin:10px 0;flex-wrap:wrap"><input name=q value="${esc(b)}" placeholder="Buscar: Roma, Quirinale, Booking…" style="max-width:320px"><select name=tipo style="width:auto"><option value="">Todo</option>${tipos.map(x => `<option${x.tipo === t ? ' selected' : ''}>${esc(x.tipo)}</option>`).join('')}</select><button>Buscar</button></form>
-      <div class=card style="overflow-x:auto">${filas.length ? `<table style="width:100%;border-collapse:collapse;font-size:14px"><tr><th ${th}>Qué</th><th ${th}>Dónde</th><th ${th}>Proveedor</th><th ${th} style="text-align:right">Último costo</th><th ${th}>Notas</th><th ${th}>Veces</th><th ${th}></th></tr>
-        ${filas.map(x => `<tr><td ${td}>${ICO[x.tipo] || '•'} <b>${esc(x.nombre)}</b>${x.categoria ? ` <span class=mut>${esc(x.categoria)}</span>` : ''}</td><td ${td}>${esc(x.ciudad || '')}</td><td ${td}>${esc(x.proveedor || '')}</td>
-          <td ${td} style="text-align:right">${x.costo_unidad != null ? `<b>${plata(x.costo_unidad, x.moneda)}</b> <span class=mut>por ${esc(x.unidad)}</span>` : '—'}<div class=mut style="font-size:12px">${new Date(x.actualizado).toLocaleDateString('es-AR', { month: 'short', year: 'numeric' })}</div></td>
-          <td ${td} class=mut>${esc(x.nota || '')}</td><td ${td}>${x.veces}</td><td ${td} style="white-space:nowrap">${x.link ? `<a href="${esc(x.link)}" target=_blank rel=noopener>web ↗</a>` : ''}${x.ultimo_caso ? ` · <a href="/caso/${x.ultimo_caso}">último viaje</a>` : ''}</td></tr>`).join('')}</table>` : '<p class=mut>Todavía no hay nada. Se va llenando solo cuando marcan cosas como reservadas.</p>'}</div>`);
+    const ICO = { 'Aéreo': '✈️', Hotel: '🏨', Traslado: '🚐', Tren: '🚆', Ferry: '⛴️', Bus: '🚌', Auto: '🚗', 'Excursión': '🎟️', Asistencia: '🛡️', Otro: '•' };
+    const ORDEN = ['Aéreo', 'Hotel', 'Traslado', 'Tren', 'Ferry', 'Bus', 'Auto', 'Excursión', 'Asistencia', 'Otro'], total = (await one('select count(*)::int n from catalogo')).n;
+    const NOM = { 'Aéreo': 'Aéreos', Hotel: 'Hoteles', Traslado: 'Traslados', Tren: 'Trenes', Ferry: 'Ferries', Bus: 'Buses', Auto: 'Autos', 'Excursión': 'Excursiones', Asistencia: 'Asistencia al viajero', Otro: 'Otros' };
+    const url = x => /^https?:\/\/\S+$/.test(x || '') ? x : null;
+    const grupos = [...new Set(filas.map(x => x.tipo))].sort((a, c) => ORDEN.indexOf(a) - ORDEN.indexOf(c));
+    const item = x => `<details class=cat><summary><span>${ICO[x.tipo] || '•'} <b>${esc(x.nombre)}</b>${x.categoria ? ` <span class=mut>${esc(x.categoria)}</span>` : ''}${x.ciudad ? ` <span class=mut>· ${esc(x.ciudad)}</span>` : ''}</span>
+        <span style="white-space:nowrap">${x.costo_unidad != null ? `<b>${plata(x.costo_unidad, x.moneda)}</b> <span class=mut style="font-size:12px">/${x.unidad === 'noche' ? 'noche' : x.unidad === 'pasaje' ? 'pasaje' : 'pers.'}</span>` : '<span class=mut>sin costo</span>'}</span></summary>
+      <div style="padding:4px 0 10px 28px;font-size:14px;line-height:1.6">
+        ${x.proveedor ? `<div><span class=mut>Reservado por:</span> ${esc(x.proveedor)}</div>` : ''}${x.nota ? `<div><span class=mut>Notas:</span> ${esc(x.nota)}</div>` : ''}
+        <div><span class=mut>Último costo:</span> ${x.costo != null ? `${plata(x.costo, x.moneda)} en total` : '—'} · ${new Date(x.actualizado).toLocaleDateString('es-AR', { day: 'numeric', month: 'short', year: 'numeric' })} · usado ${x.veces} ${x.veces === 1 ? 'vez' : 'veces'}</div>
+        <div>${url(x.link) ? `<a href="${esc(x.link)}" target=_blank rel=noopener>Abrir web ↗</a>` : ''}${url(x.link) && x.ultimo_caso ? ' · ' : ''}${x.ultimo_caso ? `<a href="/caso/${x.ultimo_caso}">Ver el último viaje</a>` : ''}</div></div></details>`;
+    page(req, res, 'Catálogo', `<style>.cat{border-bottom:1px solid #F0F2F4}.cat summary{display:flex;justify-content:space-between;gap:10px;padding:9px 2px;cursor:pointer;list-style:none}.cat summary::-webkit-details-marker{display:none}.cat[open] summary{background:#FAFCFE}</style>
+      <h1>Catálogo</h1><p class=mut>Todo lo que ya reservaron queda acá solo, con el último costo. Tocá uno para ver el detalle.</p>
+      <form class=row style="gap:8px;margin:10px 0;flex-wrap:wrap"><input name=q value="${esc(b)}" placeholder="Buscar: Roma, Quirinale, Booking…" style="max-width:320px">${t ? `<input type=hidden name=tipo value="${esc(t)}">` : ''}<button>Buscar</button></form>
+      <div class=row style="gap:6px;flex-wrap:wrap;margin:0 0 12px">${[['', 'Todo', '', total], ...ORDEN.map(x => [x, NOM[x] || x, ICO[x] || '•', (tipos.find(y => y.tipo === x) || {}).n || 0]).filter(x => x[3] || x[0] === t)].map(([v, nom, ico, n]) => `<a href="/catalogo?tipo=${encodeURIComponent(v)}${b ? '&q=' + encodeURIComponent(b) : ''}" style="text-decoration:none;padding:6px 12px;border-radius:999px;font-size:14px;border:2px solid ${t === v ? 'var(--azul)' : '#E1E5EA'};background:${t === v ? '#EEF4F8' : '#fff'};color:${n ? 'inherit' : '#9AA3AD'};font-weight:${t === v ? 700 : 500}">${ico} ${nom} <span class=mut style="font-size:12px">${n}</span></a>`).join('')}</div>
+      ${filas.length ? grupos.map(g => `<div class=card style="padding-top:10px"><h2 style="margin:0 0 4px;font-size:17px">${ICO[g] || '•'} ${NOM[g] || esc(g)} <span class=mut style="font-weight:400;font-size:14px">${filas.filter(x => x.tipo === g).length}</span></h2>${filas.filter(x => x.tipo === g).map(item).join('')}</div>`).join('') : '<div class=card><p class=mut>Todavía no hay nada. Se va llenando solo cuando marcan cosas como reservadas.</p></div>'}`);
   }));
 
   app.post('/reserva/:id/marcar', wrap(async (req, res) => {
@@ -400,6 +408,12 @@ function rutas(app, { wrap, log, page }) {
     }
     d.avisos.push(...await sincronizarCheckins(c.id, d));
     await q('update pnrs set data=$2 where id=$1', [x.id, JSON.stringify(d)]);
+    for (const t of d.tramos) {
+      const tk = d.tickets.filter(x => x.segs.includes(t.seg) && x.monto != null), pp = tk.length ? Math.round(tk.reduce((a, x) => a + x.monto / Math.max(1, x.segs.length), 0) / tk.length * 100) / 100 : null;
+      await q(`insert into catalogo(tipo, nombre, ciudad, categoria, proveedor, costo, moneda, unidad, costo_unidad, nota, ultimo_caso) values('Aéreo',$1,$2,$3,'Amadeus',$4,$5,'pasaje',$4,$6,$7)
+        on conflict (lower(tipo), lower(nombre), lower(coalesce(ciudad,''))) do update set costo=coalesce(excluded.costo, catalogo.costo), costo_unidad=coalesce(excluded.costo_unidad, catalogo.costo_unidad), nota=excluded.nota, veces=catalogo.veces + 1, ultimo_caso=excluded.ultimo_caso, actualizado=now()`,
+        [`${AER[t.aerolinea] || t.aerolinea} ${t.vuelo}`, `${t.desde} → ${t.hasta}`, `clase ${t.clase}`, pp, d.moneda, `Sale ${t.sale || ''}, llega ${t.llega || ''} · tarifa de ${fl(t.fecha)}`, c.id]);
+    }
     await log(c.id, req.session.quien, `Cargó la reserva de Amadeus ${d.localizador || ''}: ${d.tramos.map(s => `${s.vuelo} ${s.desde}-${s.hasta} ${fl(s.fecha)}`).join(', ')} · ${d.pasajeros.length} pasajeros · costo ${plata(d.costo, d.moneda)}.${sumados.length ? ' Pasajeros sumados: ' + sumados.join(', ') + '.' : ''}${d.avisos.length ? ' Para revisar: ' + d.avisos.join(' ') : ''}`);
     res.redirect(`/caso/${c.id}?paso=vuelos#reservar`);
   }));
