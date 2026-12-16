@@ -40,7 +40,7 @@ function itinerario(reservas, k) {
   const hoteles = [];
   for (const r of reservas.filter(r => r.estado !== 'no_aplica')) {
     const p = plan(r, k), ok = r.estado === 'confirmada', f1 = ok ? r.f1 || p.f1 : p.f1, f2 = ok ? r.f2 || p.f2 : p.f2, t = tipoDe(r);
-    const nom = esc([...String(r.servicio || '').split(' · ').slice(1).filter(x => !/^d[ií]as? \d|^\d+ noches?$/.test(x)), r.proveedor].filter(Boolean).join(' · ') || r.servicio);
+    const nom = esc([...String(r.servicio || '').split(' · ').slice(1).filter(x => !/^d[ií]as? \d|^\d+ noches?$/.test(x)), ok && r.nombre ? r.nombre : r.proveedor].filter(Boolean).join(' · ') || r.servicio) + (ok && /^https?:/.test(r.link || '') ? ` <a href="${esc(r.link)}" target=_blank rel=noopener>↗</a>` : '');
     const cod = ok && r.codigo ? ` <span class="chip ve" style="font-size:11px">${esc(r.codigo)}</span>` : '';
     const pend = ok ? '' : ' <span class="chip op" style="font-size:11px">sin reservar</span>';
     if (t === 'Hotel') { add(f1, `🏨 Check-in ${nom}${cod}${pend}`, ok); add(f2, `🏨 Check-out ${nom}`, ok); if (f1 && f2) hoteles.push({ f1, f2, nom }); }
@@ -64,6 +64,17 @@ function itinerario(reservas, k) {
   return { html, problemas };
 }
 
+// lo que se carga además en hoteles, traslados, excursiones y lo demás
+const sinAgencia = x => String(x || '').replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+function extras(r, t) {
+  const L = (lab, inner) => `<label style="font-size:12px;color:#6B7580">${lab}<br>${inner}</label>`;
+  return `<div style="display:flex;gap:8px;flex-wrap:wrap;width:100%">
+    ${L(t === 'Hotel' ? 'Hotel' : 'Nombre', `<input name=nombre value="${esc(r.nombre || sinAgencia(r.proveedor))}" style="width:220px"${t === 'Hotel' ? ' required' : ''}>`)}
+    ${L('Link (reserva, voucher o web)', `<input name=link type=url value="${esc(/^https?:/.test(r.link || '') ? r.link : '')}" placeholder="https://…" style="width:260px">`)}
+    ${L('Costo real', `<input name=costo type=number step=0.01 min=0 value="${r.costo ?? ''}" placeholder="USD" style="width:110px">`)}
+    ${L(t === 'Hotel' ? 'Habitación / régimen / notas' : 'Notas', `<input name=nota value="${esc(r.nota || '')}" placeholder="${t === 'Hotel' ? 'Ej: doble superior, con desayuno' : 'Ej: punto de encuentro'}" style="width:260px">`)}</div>`;
+}
+
 // tarjeta de una reserva
 function fila(r, k, pax, editable) {
   const t = tipoDe(r), p = plan(r, k), nom = String(r.servicio || '').split(' · ').slice(1).filter(x => !(p.f1 && /^d[ií]as? \d/.test(x))).join(' · ') || r.servicio;
@@ -72,7 +83,7 @@ function fila(r, k, pax, editable) {
   const caja = (bg, bd, inner) => `<div style="padding:10px 12px;border:1px solid ${bd};background:${bg};border-radius:10px;margin-top:8px">${inner}</div>`;
   if (r.estado === 'confirmada') {
     const fechas = t === 'Hotel' ? `${lindo(r.f1)} → ${lindo(r.f2)} (${noches(r.f1, r.f2)} noches)` : [r.f1 ? lindo(r.f1) + (r.hora ? ' ' + esc(r.hora) : '') : '', r.f2 ? 'vuelta ' + lindo(r.f2) + (r.hora2 ? ' ' + esc(r.hora2) : '') : ''].filter(Boolean).join(' · ');
-    return caja('#F3FAF5', '#BFDCC9', `<div class=row style="justify-content:space-between;gap:8px"><span>${cab}<div class=mut style="font-size:13px">${fechas}${r.codigo ? ` · <span class="chip ve" style="font-size:11px">Código ${esc(r.codigo)}</span>` : ''}${r.costo ? ` · costo ${plata(r.costo, k?.moneda)}` : ''}${r.pnr_id ? ' · cargado desde Amadeus' : ''}</div></span>${editable !== false ? `<form method=post action=/reserva/${r.id}/desmarcar style=margin:0><button style="font-size:12px;padding:4px 10px">Desmarcar</button></form>` : ''}</div>`);
+    return caja('#F3FAF5', '#BFDCC9', `<div class=row style="justify-content:space-between;gap:8px"><span>${cab}<div class=mut style="font-size:13px">${fechas}${r.codigo ? ` · <span class="chip ve" style="font-size:11px">Código ${esc(r.codigo)}</span>` : ''}${r.costo ? ` · costo ${plata(r.costo, k?.moneda)}` : ''}${r.pnr_id ? ' · cargado desde Amadeus' : ''}${r.nombre ? `<br><b>${esc(r.nombre)}</b>` : ''}${/^https?:/.test(r.link || '') ? ` · <a href="${esc(r.link)}" target=_blank rel=noopener>abrir link ↗</a>` : ''}${r.nota ? ` · ${esc(r.nota)}` : ''}</div></span>${editable !== false ? `<form method=post action=/reserva/${r.id}/desmarcar style=margin:0><button style="font-size:12px;padding:4px 10px">Desmarcar</button></form>` : ''}</div>`);
   }
   if (r.estado === 'no_aplica') return caja('#F7F8FA', '#E1E5EA', `<div class=row style="justify-content:space-between;gap:8px"><span class=mut>${cab} · no hacía falta reservarlo</span>${editable !== false ? `<form method=post action=/reserva/${r.id}/desmarcar style=margin:0><button style="font-size:12px;padding:4px 10px">Deshacer</button></form>` : ''}</div>`);
   if (!editable) return caja('#fff', '#F0E6E1', `${cab}${planTxt ? `<div class=mut style="font-size:13px">${planTxt}</div>` : ''}`);
@@ -81,8 +92,8 @@ function fila(r, k, pax, editable) {
   let campos;
   if (t === 'Aéreo') campos = `${inp('f1', esIV(r) ? 'Fecha de ida' : 'Fecha del vuelo', p.f1)}${inp('hora', 'Hora de salida (local)', '', 'time')}${inp('desde', 'Sale de (aeropuerto)', '', 'text')}${esIV(r) ? inp('f2', 'Fecha de vuelta', p.f2) + inp('hora2', 'Hora de salida (local)', '', 'time') + inp('desde2', 'Vuelve desde (aeropuerto)', '', 'text') : ''}${inp('numero', 'N° de vuelo', '', 'text', false)}${inp('codigo', 'Código / localizador', '', 'text')}
     <label style="display:flex;gap:6px;align-items:center;font-size:13px;width:100%;margin-top:4px"><input type=checkbox name=nombres_ok required style="width:auto"> Revisé que los nombres estén igual que en el pasaporte${nombres ? ` (${nombres})` : ''}</label>`;
-  else if (t === 'Hotel') campos = `${inp('f1', 'Check-in', p.f1)}${inp('f2', 'Check-out', p.f2)}${inp('codigo', 'Código de la reserva', '', 'text')}`;
-  else campos = `${inp('f1', 'Fecha', p.f1, 'date', !!p.f1)}${inp('hora', 'Hora', '', 'time', false)}${inp('codigo', 'Código (si tiene)', '', 'text', false)}`;
+  else if (t === 'Hotel') campos = `${inp('f1', 'Check-in', p.f1)}${inp('f2', 'Check-out', p.f2)}${inp('codigo', 'Código de la reserva', '', 'text')}${extras(r, 'Hotel')}`;
+  else campos = `${inp('f1', 'Fecha', p.f1, 'date', !!p.f1)}${inp('hora', 'Hora', '', 'time', false)}${inp('codigo', 'Código (si tiene)', '', 'text', false)}${extras(r, t)}`;
   return caja('#fff', '#F0E6E1', `${cab}${planTxt ? `<div class=mut style="font-size:13px">${planTxt}</div>` : ''}
     <form method=post action=/reserva/${r.id}/marcar class="row res-f" data-t="${esc(t)}" data-p1="${p.f1 || ''}" data-p2="${p.f2 || ''}" style="gap:8px;align-items:flex-end;flex-wrap:wrap;margin-top:8px">${campos}
       <button class=g>Reservado ✓</button></form>
@@ -252,8 +263,10 @@ function rutas(app, { wrap, log }) {
     const t = tipoDe(r0), f = x => /^\d{4}-\d{2}-\d{2}$/.test(x || '') ? x : null, cod = String(b.codigo || '').trim().slice(0, 60);
     if ((t === 'Aéreo' || t === 'Hotel') && !cod) return res.redirect(`/caso/${r0.caso_id}#reservar`);
     if (t === 'Hotel' && (!f(b.f1) || !f(b.f2) || b.f2 <= b.f1)) return res.redirect(`/caso/${r0.caso_id}#reservar`);
-    const r = await one(`update reservas set estado='confirmada', codigo=nullif($2,''), f1=$3, f2=$4, hora=nullif($5,''), hora2=nullif($6,''), reservada_en=now(), reservada_por=$7 where id=$1 returning *`,
-      [r0.id, cod, f(b.f1), f(b.f2), String(b.hora || '').slice(0, 5), String(b.hora2 || '').slice(0, 5), req.session.quien]);
+    const link = /^https?:\/\/\S+$/.test(String(b.link || '').trim()) ? String(b.link).trim().slice(0, 500) : null, costo = b.costo !== undefined && b.costo !== '' && !isNaN(+b.costo) ? +b.costo : null;
+    const r = await one(`update reservas set estado='confirmada', codigo=nullif($2,''), f1=$3, f2=$4, hora=nullif($5,''), hora2=nullif($6,''), reservada_en=now(), reservada_por=$7,
+        nombre=coalesce(nullif($8,''), nombre), link=coalesce($9, link), costo=coalesce($10, costo), nota=coalesce(nullif($11,''), nota) where id=$1 returning *`,
+      [r0.id, cod, f(b.f1), f(b.f2), String(b.hora || '').slice(0, 5), String(b.hora2 || '').slice(0, 5), req.session.quien, String(b.nombre || '').trim().slice(0, 150), link, costo, String(b.nota || '').trim().slice(0, 300)]);
     await log(r.caso_id, req.session.quien, `Reservado: ${r.servicio}${r.f1 ? ' · ' + lindo(r.f1) + (r.f2 ? ' → ' + lindo(r.f2) : '') : ''}${r.codigo ? ' (código ' + r.codigo + ')' : ''}.`);
     if (t === 'Aéreo') await checkins(r, b);
     res.redirect(`/caso/${r.caso_id}#reservar`);
