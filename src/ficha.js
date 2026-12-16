@@ -179,6 +179,7 @@ function rutas(app, { wrap, log }) {
     const lista = req.body.deshacer ? null : { por: req.session.quien, cuando: new Date().toISOString() };
     await q('update casos set ficha=$2 where id=$1', [c.id, JSON.stringify({ ...(c.ficha || {}), lista })]);
     await log(c.id, req.session.quien, lista ? 'Revisó la ficha de viaje: lista para mandar cuando termine de pagar.' : 'Volvió a abrir la ficha de viaje para editarla.');
+    if (req.body.pasar && c.fase === 'venta' && c.etapa === 'reservando') return res.redirect(307, `/caso/${c.id}/reservado`);
     res.redirect(`/caso/${c.id}?paso=ficha#reservar`);
   }));
   // se le manda al cliente (por el chat del CRM o "ya se la mandé" si fue por afuera)
