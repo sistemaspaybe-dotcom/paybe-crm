@@ -145,6 +145,9 @@ alter table reservas add column if not exists f2 text;
 alter table reservas add column if not exists hora text;
 alter table reservas add column if not exists hora2 text;
 alter table reservas add column if not exists reservada_por text;
+alter table reservas add column if not exists costo numeric;
+alter table reservas add column if not exists pnr_id int;
+create table if not exists pnrs (id serial primary key, caso_id int references casos(id) on delete cascade, texto text, data jsonb, localizador text, costo numeric, moneda text, quien text, creado timestamptz default now());
 update reservas set tipo=coalesce(tipo, split_part(servicio,' · ',1)), dia=(regexp_match(servicio,'d[ií]as? ([0-9]+)'))[1]::int, hasta=(regexp_match(servicio,'d[ií]as [0-9]+ a ([0-9]+)'))[1]::int where dia is null and servicio ~ 'd[ií]as? [0-9]';
 alter table casos add column if not exists prueba boolean; -- lead de prueba: no cuenta en los dashboards y se borra con 'Borrar las pruebas' en Ajustes
 alter table cotizaciones add column if not exists itin jsonb; -- cotización por itinerario: tramos, aéreo por clase y terrestre por estrellas (ver src/itin.js)

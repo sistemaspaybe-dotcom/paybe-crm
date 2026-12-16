@@ -478,7 +478,7 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
         <p style="margin:8px 0 10px">Cargá cada pasajero abajo y subí su pasaporte o DNI (y lo que haga falta) a medida que llegan.${faltanDocs ? ` <b style="color:#B84A53">Falta${faltanDocs > 1 ? 'n' : ''} ${faltanDocs} pasajero${faltanDocs > 1 ? 's' : ''} con documento.</b>` : ' <b style="color:var(--verde)">✓ Están todos.</b>'}</p>
         <div class="row">${acc}</div>${faltanDocs ? '<p class=mut style="margin-top:6px;font-size:13px">Podés pasar igual a Reservando si ya tenés lo necesario para reservar.</p>' : ''}</div>`;
     } else if (c.fase === 'venta' && c.etapa === 'reservando') {
-      proximo = require('./reservas').tarjeta(c, reservas, cots.find(x => x.estado === 'aceptada'), pasajeros, acc, req.query.paso);
+      proximo = require('./reservas').tarjeta(c, reservas, cots.find(x => x.estado === 'aceptada'), pasajeros, acc, req.query.paso, await q('select * from pnrs where caso_id=$1 order by id', [c.id]));
     } else if (acc) {
       proximo = `<div class="card" style="border:2px solid var(--verde)"><h2 style="margin:0">👉 Próximo paso</h2><p style="margin:6px 0 10px">${esc(GUIA[c.etapa] || '')}</p><div class="row">${acc}</div></div>`;
     }
