@@ -335,6 +335,9 @@ app.post('/caso/:id/:accion', wrap(async (req, res, next) => {
   }
   await q('update casos set fase=$1, etapa=$2, actualizado=now() where id=$3', [...a.a, c.id]);
   await log(c.id, req.session.quien, a.log);
+  // si ya pagó todo antes de terminar de reservar (cuotas por el chat), no se queda en Saldo: pasa directo a Pre-viaje
+  if (req.params.accion === 'reservado') { await q(`update avisos set hecho=true where caso_id=$1 and not hecho and (texto ilike '%documentación%' or texto ilike '%reserv%')`, [c.id]); req.pagoTodo = await require('./src/respuestas').saldoCompleto(c.id, req.session.quien); }
+  if (req.params.accion === 'volvio') await q(`update casos set borrador=null, borrador_tipo=null, etapa_antes=null where id=$1 and borrador_tipo='viajando'`, [c.id]);
   if (req.params.accion === 'datos_sena') {
     await q('update casos set datos_sena_en=now(), sena_seguimiento_en=null where id=$1', [c.id]);
     await q(`update avisos set hecho=true where caso_id=$1 and not hecho and texto ilike '%datos para la seña%'`, [c.id]);
@@ -354,7 +357,7 @@ app.post('/caso/:id/:accion', wrap(async (req, res, next) => {
   if (req.params.accion === 'sena') { // 3.3 · llegó la seña: se le avisa (sale solo si el chat lo deja; si no, queda armado)
     await require('./src/respuestas').senaRecibida(c.id, req.session.quien);
   }
-  if (a.aviso) await q(`insert into avisos(caso_id,para,texto) values($1,current_date + $2::int,$3)`, [c.id, a.aviso[0], a.aviso[1]]);
+  if (a.aviso && !req.pagoTodo) await q(`insert into avisos(caso_id,para,texto) values($1,current_date + $2::int,$3)`, [c.id, a.aviso[0], a.aviso[1]]);
   res.redirect('/caso/' + c.id);
 }));
 

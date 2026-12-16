@@ -882,6 +882,7 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
   }));
 
   const marcarMandada = async (req, kk, c, d, por = 'a mano') => {
+    await q(`update avisos set hecho=true where caso_id=$1 and not hecho and (texto ilike '%para cotizar%' or texto ilike '%cotiz%')`, [c.id]);
     const como = por === 'a mano' ? ' a mano' : ' por ' + por;
     if (kk.precio_pp == null && (kk.items || []).length) { const t = totales(kk.items, kk.pax || 1); kk = await one('update cotizaciones set costo_pp=$1, precio_pp=$2, margen=$3 where id=$4 returning *', [t.costo, t.precio, t.pct, kk.id]); }
     const k = kk;
