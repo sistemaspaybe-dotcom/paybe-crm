@@ -14,7 +14,7 @@ const TRAMOS = { ida: 'Ida', intermedio: 'Vuelo intermedio', vuelta: 'Vuelta' };
 // cuándo abre el check-in online de cada aerolínea (horas antes) y dónde se hace. Aproximado: se puede cambiar en cada vuelo
 const AEROLINEAS = [
   [/aerol[ií]neas argentinas|\bAR\d/i, 'Aerolíneas Argentinas', 48, 'aerolineas.com.ar → Check-in'], [/latam|\bLA\d/i, 'LATAM', 48, 'latamairlines.com → Check-in'],
-  [/jet ?smart/i, 'JetSMART', 48, 'jetsmart.com → Check-in'], [/flybondi/i, 'Flybondi', 48, 'flybondi.com → Check-in'], [/\bgol\b/i, 'GOL', 48, 'voegol.com.br → Check-in'],
+  [/jet ?smart/i, 'JetSMART', 72, 'jetsmart.com → Check-in (abre 72 h antes)'], [/flybondi/i, 'Flybondi', 48, 'flybondi.com → Check-in'], [/\bgol\b/i, 'GOL', 48, 'voegol.com.br → Check-in'],
   [/azul/i, 'Azul', 72, 'voeazul.com.br → Check-in'], [/copa/i, 'Copa', 24, 'copaair.com → Check-in'], [/avianca/i, 'Avianca', 48, 'avianca.com → Check-in'],
   [/american/i, 'American Airlines', 24, 'aa.com → Check-in'], [/united/i, 'United', 24, 'united.com → Check-in'], [/delta/i, 'Delta', 24, 'delta.com → Check-in'],
   [/iberia/i, 'Iberia', 24, 'iberia.com → Check-in'], [/air europa/i, 'Air Europa', 24, 'aireuropa.com → Check-in'], [/qatar/i, 'Qatar Airways', 48, 'qatarairways.com → Check-in online'],
