@@ -152,9 +152,10 @@ function pnrHtml(c, pnrs, k, soloVer) {
       <div style="overflow-x:auto;margin-top:8px"><table style="width:100%;border-collapse:collapse;font-size:14px"><tr><th ${th}>Pasajero</th>${ts.map(s => `<th ${th}>${esc(s.vuelo)} · ${fl(s.fecha)}</th>`).join('')}<th ${th} style="text-align:right">Total</th></tr>
         ${ps.map(p => `<tr><td ${td}>${p.n}. <b>${esc(p.apellido)}</b>/${esc(p.nombre)}</td>${ts.map(s => `<td ${td}>${celda(p, s)}</td>`).join('')}<td ${td} style="text-align:right">${plata(tk.filter(t => t.pax === p.n).reduce((a, t) => a + (t.monto || 0), 0), x.moneda)}</td></tr>`).join('')}
         ${tk.filter(t => !t.pax).map(t => `<tr><td ${td} colspan=${ts.length + 1}><span style="color:#B84A53">Ticket cortado ${esc(t.ticket)}</span> <span class=mut>(no dice pasajero ni vuelo)</span></td><td ${td} style="text-align:right">${plata(t.monto, t.moneda)}</td></tr>`).join('')}
-        <tr><td ${td} colspan=${ts.length + 1}><b>Costo total del aéreo</b>${d.cotizado ? ` <span class=mut>· se cotizó ${plata(d.cotizado, x.moneda)} (${x.costo - d.cotizado > 0 ? '+' : ''}${plata(x.costo - d.cotizado, x.moneda)})</span>` : ''}</td><td ${td} style="text-align:right"><b>${plata(x.costo, x.moneda)}</b></td></tr></table></div>
+        <tr><td ${td} colspan=${ts.length + 1}><b>Costo total del aéreo</b></td><td ${td} style="text-align:right"><b>${plata(x.costo, x.moneda)}</b></td></tr></table></div>
       <div class=mut style="font-size:12px;margin-top:6px">Cargado por ${esc(x.quien || '')} el ${new Date(x.creado).toLocaleDateString('es-AR')}.</div></div>`;
-  }).join('');
+  }).join('') + (() => { const tot = pnrs.reduce((a, x) => a + (+x.costo || 0), 0), cot = (pnrs[pnrs.length - 1]?.data || {}).cotizado; if (!pnrs.length || !cot) return '';
+    const dif = Math.round((tot - cot) * 100) / 100; return `<div style="padding:10px 12px;border-radius:10px;background:${dif > 0 ? '#FDF3F4' : '#F3FAF5'};margin:6px 0"><b>Aéreos en total: ${plata(tot, pnrs[0].moneda)}</b> · se cotizó ${plata(cot, pnrs[0].moneda)} · ${dif > 0 ? `<span style="color:#B84A53">costó ${plata(dif, pnrs[0].moneda)} más</span>` : dif < 0 ? `costó ${plata(-dif, pnrs[0].moneda)} menos` : 'igual a lo cotizado'}</div>`; })();
 }
 
 // el vuelo reservado completa su check-in (localizador y fecha) para que el aviso salga solo
@@ -188,13 +189,20 @@ function instante(fecha, hora, iata) {
 }
 const enAR = d => d ? new Date(d).toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
 
+// ida = sale de Argentina, vuelta = llega a Argentina, el resto son vuelos del medio
+// (si no conozco los aeropuertos: el primero es la ida y el último, si vuelve al origen, la vuelta)
+const AR = a => TZ[a] === 'America/Argentina/Buenos_Aires';
+function tipoTramo(s, i, ts) {
+  if (TZ[s.desde] || TZ[s.hasta]) return AR(s.desde) && !AR(s.hasta) ? 'ida' : AR(s.hasta) && !AR(s.desde) ? 'vuelta' : 'intermedio';
+  return i === 0 ? 'ida' : i === ts.length - 1 && s.hasta === ts[0].desde ? 'vuelta' : 'intermedio';
+}
 async function sincronizarCheckins(casoId, d) {
   const { aerolineaDe } = require('./viaje'), crypto = require('crypto');
   const ts = [...d.tramos].sort((a, b) => (a.fecha + a.sale < b.fecha + b.sale ? -1 : 1));
   const apellidos = d.pasajeros.map(p => p.apellido).join(', ') || null;
   const avisos = [];
   for (const [i, s] of ts.entries()) {
-    const tramo = i === 0 ? 'ida' : i === ts.length - 1 && s.hasta === ts[0].desde ? 'vuelta' : 'intermedio';
+    const tramo = tipoTramo(s, i, ts);
     const aer = AER[s.aerolinea] || s.aerolinea, info = aerolineaDe(aer), sale = instante(s.fecha, s.sale, s.desde);
     if (!sale.conocido) avisos.push(`No conozco el horario de ${s.desde}: tomé la hora de ${s.vuelo} como hora argentina. Revisá cuándo abre el check-in.`);
     if (!info) avisos.push(`No sé con cuánta anticipación abre el check-in de ${aer}: puse 48 h. Revisalo en el check-in.`);
@@ -205,7 +213,7 @@ async function sincronizarCheckins(casoId, d) {
   }
   // los check-ins vacíos que armó la cotización y quedaron sin usar se borran, así no queda ninguno "sin localizador"
   // (solo ida y vuelta: un viaje tiene una sola; los vuelos del medio pueden ser de otra reserva y quedan pendientes)
-  const tipos = [...new Set(ts.map((s, i) => i === 0 ? 'ida' : i === ts.length - 1 && s.hasta === ts[0].desde ? 'vuelta' : 'intermedio'))].filter(t => t !== 'intermedio');
+  const tipos = [...new Set(ts.map((s, i) => tipoTramo(s, i, ts)))].filter(t => t !== 'intermedio');
   if (tipos.length) await q(`delete from vuelos where caso_id=$1 and localizador is null and sale is null and hecho_en is null and tramo = any($2::text[])`, [casoId, tipos]);
   return avisos;
 }
@@ -308,6 +316,7 @@ function rutas(app, { wrap, log }) {
   app.post('/pnr/:id/borrar', wrap(async (req, res) => {
     const x = await one('delete from pnrs where id=$1 returning *', [req.params.id]); if (!x) return res.redirect('/');
     await q(`update reservas set estado='pendiente', codigo=null, f1=null, f2=null, hora=null, hora2=null, costo=null, pnr_id=null, reservada_en=null where pnr_id=$1`, [x.id]);
+    if (x.localizador) await q(`update vuelos set localizador=null, sale=null, numero=null, aviso_en=null where caso_id=$1 and localizador=$2 and hecho_en is null`, [x.caso_id, x.localizador]);
     await log(x.caso_id, req.session.quien, `Borró la reserva de Amadeus ${x.localizador || ''}.`);
     res.redirect(`/caso/${x.caso_id}?paso=vuelos#reservar`);
   }));
