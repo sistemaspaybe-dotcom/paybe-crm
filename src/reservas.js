@@ -33,22 +33,40 @@ function plan(r, k) {
 }
 
 // el itinerario armado con lo reservado (o lo planeado, si todavía no se reservó) y lo que no cierra
-function itinerario(reservas, k) {
+function itinerario(reservas, k, pnrs = []) {
   const sale = ymd(k?.sale), vuelve = ymd(k?.vuelve);
-  const ev = {}, add = (f, txt, ok) => { if (f) (ev[f] = ev[f] || []).push({ txt, ok }); };
+  // cada evento lleva una hora para ordenar el día (check-out a la mañana, check-in a la tarde)
+  const ev = {}, add = (f, txt, ok, h) => { if (f) (ev[f] = ev[f] || []).push({ txt, ok, h: h || '12:00' }); };
   const problemas = [];
   const hoteles = [];
+  // vuelos reales leídos de Amadeus: salida y llegada (la llegada puede ser al día siguiente)
+  const llegadas = [];
+  for (const x of pnrs) for (const t of (x.data?.tramos || [])) {
+    if (t.llega_fecha) llegadas.push({ f: t.llega_fecha, h: t.llega, a: t.hasta, vuelo: t.vuelo, sale: t.fecha });
+    if (t.llega_fecha && t.llega_fecha !== t.fecha) add(t.llega_fecha, `🛬 Llega ${esc(t.vuelo)} a ${esc(t.hasta)}${t.llega ? ' · ' + esc(t.llega) : ''}`, true, t.llega);
+  }
   for (const r of reservas.filter(r => r.estado !== 'no_aplica')) {
     const p = plan(r, k), ok = r.estado === 'confirmada', f1 = ok ? r.f1 || p.f1 : p.f1, f2 = ok ? r.f2 || p.f2 : p.f2, t = tipoDe(r);
     const nom = esc([...String(r.servicio || '').split(' · ').slice(1).filter(x => !/^d[ií]as? \d|^\d+ noches?$/.test(x)), ok && r.nombre ? r.nombre : r.proveedor].filter(Boolean).join(' · ') || r.servicio) + (ok && /^https?:/.test(r.link || '') ? ` <a href="${esc(r.link)}" target=_blank rel=noopener>↗</a>` : '');
     const cod = ok && r.codigo ? ` <span class="chip ve" style="font-size:11px">${esc(r.codigo)}</span>` : '';
     const pend = ok ? '' : ' <span class="chip op" style="font-size:11px">sin reservar</span>';
-    if (t === 'Hotel') { add(f1, `🏨 Check-in ${nom}${cod}${pend}`, ok); add(f2, `🏨 Check-out ${nom}`, ok); if (f1 && f2) hoteles.push({ f1, f2, nom }); }
-    else if (t === 'Aéreo') { add(f1, `✈️ ${esIV(r) ? 'Vuelo de ida · ' : ''}${nom}${r.hora ? ' · ' + esc(r.hora) : ''}${cod}${pend}`, ok); if (esIV(r)) add(f2, `✈️ Vuelo de vuelta · ${nom}${r.hora2 ? ' · ' + esc(r.hora2) : ''}${cod}`, ok); }
-    else if (f1) add(f1, `${(PASOS.find(x => x.id === pasoDe(r)) || {}).ico || '•'} ${nom}${r.hora ? ' · ' + esc(r.hora) : ''}${cod}${pend}`, ok);
-    else add('sin', `${(PASOS.find(x => x.id === pasoDe(r)) || {}).ico || '•'} ${nom}${cod}${pend}`, ok);
+    const ico = (PASOS.find(x => x.id === pasoDe(r)) || {}).ico || '•';
+    if (t === 'Hotel') { add(f1, `🏨 Check-in ${nom}${cod}${pend}`, ok, '15:00'); add(f2, `🏨 Check-out ${nom}`, ok, '07:00'); if (f1 && f2) hoteles.push({ f1, f2, nom }); }
+    else if (t === 'Aéreo') { add(f1, `✈️ ${esIV(r) ? 'Vuelo de ida · ' : ''}${nom}${r.hora ? ' · ' + esc(r.hora) : ''}${cod}${pend}`, ok, r.hora); if (esIV(r)) add(f2, `✈️ Vuelo de vuelta · ${nom}${r.hora2 ? ' · ' + esc(r.hora2) : ''}${cod}`, ok, r.hora2); }
+    else if (t === 'Asistencia' && !f1 && sale) add(sale, `${ico} ${nom} <span class=mut>(cubre todo el viaje)</span>${cod}${pend}`, ok, '00:00');
+    else if (f1) add(f1, `${ico} ${nom}${r.hora ? ' · ' + esc(r.hora) : ''}${cod}${pend}`, ok, r.hora);
+    else add('sin', `${ico} ${nom}${cod}${pend}`, ok);
     if (sale && vuelve && (f1 && (f1 < sale || f1 > vuelve) || f2 && f2 > vuelve)) problemas.push(`${nom}: tiene fechas fuera del viaje (${lindo(sale)} al ${lindo(vuelve)}).`);
+    // traslados desde el aeropuerto: tienen que ser el día que llega el vuelo, y después de que aterriza
+    if (ok && /traslado/i.test(t) && /aeropuerto/i.test(r.servicio + ' ' + (r.nombre || '')) && f1 && llegadas.length) {
+      const l = llegadas.find(l => l.sale <= f1 && f1 <= mas(l.f, 1)) || llegadas[0];
+      if (l && l.f !== f1) problemas.push(`El traslado "${nom}" es el ${lindo(f1)} pero el vuelo ${l.vuelo} llega el ${lindo(l.f)}${l.h ? ' a las ' + l.h : ''}.`);
+      else if (l && r.hora && l.h && r.hora < l.h) problemas.push(`El traslado "${nom}" es a las ${r.hora} y el vuelo ${l.vuelo} aterriza a las ${l.h}.`);
+    }
   }
+  // el primer hotel: si el check-in es antes de llegar, se paga una noche que no se usa
+  const primero = [...hoteles].sort((a, b) => a.f1 < b.f1 ? -1 : 1)[0], ida = [...llegadas].sort((a, b) => a.f < b.f ? -1 : 1)[0];
+  if (primero && ida && primero.f1 < ida.f) problemas.push(`El check-in de ${primero.nom} es el ${lindo(primero.f1)} pero llegan el ${lindo(ida.f)} (vuelo ${ida.vuelo}): ¿se está pagando una noche que no van a usar?`);
   // noches sin hotel o con dos hoteles
   if (sale && vuelve && hoteles.length) for (let f = sale; f < vuelve; f = mas(f, 1)) {
     const h = hoteles.filter(x => x.f1 <= f && f < x.f2);
@@ -59,7 +77,7 @@ function itinerario(reservas, k) {
   if (sale && vuelve) for (let f = sale, n = 1; f <= vuelve; f = mas(f, 1), n++) dias.push([f, n]);
   for (const f of Object.keys(ev).filter(f => f !== 'sin' && !dias.some(d => d[0] === f)).sort()) dias.push([f, null]);
   dias.sort((a, b) => a[0] < b[0] ? -1 : 1);
-  const html = `<div style="margin-top:6px">${dias.map(([f, n]) => `<div style="display:flex;gap:12px;padding:8px 0;border-bottom:1px solid #F0F2F4"><div style="min-width:120px"><b>${n ? 'Día ' + n : 'Fuera del viaje'}</b><div class=mut style="font-size:12px">${lindo(f)}</div></div><div style="flex:1">${(ev[f] || []).map(e => `<div style="${e.ok ? '' : 'color:#8A93A0'}">${e.txt}</div>`).join('') || '<span class=mut>—</span>'}</div></div>`).join('')}
+  const html = `<div style="margin-top:6px">${dias.map(([f, n]) => `<div style="display:flex;gap:12px;padding:8px 0;border-bottom:1px solid #F0F2F4"><div style="min-width:120px"><b>${n ? 'Día ' + n : 'Fuera del viaje'}</b><div class=mut style="font-size:12px">${lindo(f)}</div></div><div style="flex:1">${(ev[f] || []).sort((a, b) => a.h < b.h ? -1 : a.h > b.h ? 1 : 0).map(e => `<div style="${e.ok ? '' : 'color:#8A93A0'}">${e.txt}</div>`).join('') || '<span class=mut>—</span>'}</div></div>`).join('')}
     ${ev.sin ? `<div style="padding:8px 0"><b>Sin fecha</b>${ev.sin.map(e => `<div style="${e.ok ? '' : 'color:#8A93A0'}">${e.txt}</div>`).join('')}</div>` : ''}</div>`;
   return { html, problemas };
 }
@@ -107,7 +125,7 @@ function tarjeta(c, reservas, k, pasajeros, acc, verPaso, pnrs = [], vuelos = []
   const pasoListo = p => p.rs.every(hecha) && (p.id !== 'vuelos' || !vFaltan.length);
   const actual = (pasos.find(p => !pasoListo(p)) || { id: 'revisar' }).id;
   const ver = verPaso && (verPaso === 'revisar' || pasos.some(p => p.id === verPaso)) ? verPaso : actual;
-  const hechas = reservas.filter(hecha).length, it = itinerario(reservas, k);
+  const hechas = reservas.filter(hecha).length, it = itinerario(reservas, k, pnrs);
   const idx = id => id === 'revisar' ? pasos.length : pasos.findIndex(p => p.id === id);
   const barra = `<div class=row style="gap:6px;flex-wrap:wrap;margin:10px 0">${[...pasos, { id: 'revisar', nom: 'Revisar itinerario', ico: '📋' }].map((p, i) => {
     const listo = p.id !== 'revisar' && pasoListo(p), es = p.id === ver, bloq = idx(p.id) > idx(actual);
