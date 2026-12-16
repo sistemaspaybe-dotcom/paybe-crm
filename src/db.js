@@ -149,6 +149,8 @@ alter table reservas add column if not exists costo numeric;
 alter table reservas add column if not exists pnr_id int;
 alter table reservas add column if not exists nota text;
 alter table reservas add column if not exists nombre text;
+create table if not exists catalogo (id serial primary key, tipo text, nombre text, ciudad text, categoria text, proveedor text, link text, costo numeric, moneda text, unidad text, costo_unidad numeric, nota text, veces int default 1, ultimo_caso int, actualizado timestamptz default now(), creado timestamptz default now());
+create unique index if not exists catalogo_clave on catalogo (lower(tipo), lower(nombre), lower(coalesce(ciudad,'')));
 create table if not exists pnrs (id serial primary key, caso_id int references casos(id) on delete cascade, texto text, data jsonb, localizador text, costo numeric, moneda text, quien text, creado timestamptz default now());
 update reservas set tipo=coalesce(tipo, split_part(servicio,' · ',1)), dia=(regexp_match(servicio,'d[ií]as? ([0-9]+)'))[1]::int, hasta=(regexp_match(servicio,'d[ií]as [0-9]+ a ([0-9]+)'))[1]::int where dia is null and servicio ~ 'd[ií]as? [0-9]';
 alter table casos add column if not exists prueba boolean; -- lead de prueba: no cuenta en los dashboards y se borra con 'Borrar las pruebas' en Ajustes

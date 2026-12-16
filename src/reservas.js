@@ -33,57 +33,69 @@ function plan(r, k) {
 }
 
 // el itinerario armado con lo reservado (o lo planeado, si todavía no se reservó) y lo que no cierra
+const COLOR = { '✈️': '#376A89', '🛬': '#376A89', '🏨': '#D8626B', '🚐': '#7A8794', '🚆': '#7A8794', '⛴️': '#7A8794', '🚌': '#7A8794', '🚗': '#7A8794', '🎟️': '#E3A23B', '🛡️': '#4C9A6A' };
 function itinerario(reservas, k, pnrs = []) {
   const sale = ymd(k?.sale), vuelve = ymd(k?.vuelve);
-  // cada evento lleva una hora para ordenar el día (check-out a la mañana, check-in a la tarde)
-  const ev = {}, add = (f, txt, ok, h) => { if (f) (ev[f] = ev[f] || []).push({ txt, ok, h: h || '12:00' }); };
-  const problemas = [];
-  const hoteles = [];
-  // vuelos reales leídos de Amadeus: salida y llegada (la llegada puede ser al día siguiente)
-  const llegadas = [];
+  // cada cosa del día es una fila: hora · ícono · qué es (título + detalle) · código y link
+  const ev = {}, add = (f, e) => { if (f) (ev[f] = ev[f] || []).push({ orden: e.hora || '12:00', ...e }); return e; };
+  const problemas = [], hoteles = [], llegadas = [], tramos = [];
   for (const x of pnrs) for (const t of (x.data?.tramos || [])) {
+    tramos.push({ ...t, aer: AER[t.aerolinea] || t.aerolinea });
     if (t.llega_fecha) llegadas.push({ f: t.llega_fecha, h: t.llega, a: t.hasta, vuelo: t.vuelo, sale: t.fecha });
-    if (t.llega_fecha && t.llega_fecha !== t.fecha) add(t.llega_fecha, `🛬 Llega ${esc(t.vuelo)} a ${esc(t.hasta)}${t.llega ? ' · ' + esc(t.llega) : ''}`, true, t.llega);
+    if (t.llega_fecha && t.llega_fecha !== t.fecha) add(t.llega_fecha, { ico: '🛬', hora: t.llega, tit: `Llegada a ${t.hasta}`, sub: `${AER[t.aerolinea] || t.aerolinea} ${t.vuelo} (salió el ${fl(t.fecha)})`, ok: true });
   }
+  const partes = r => String(r.servicio || '').split(' · ').slice(1).filter(x => !/^d[ií]as? \d|^\d+ noches?$/.test(x));
   for (const r of reservas.filter(r => r.estado !== 'no_aplica')) {
-    const p = plan(r, k), ok = r.estado === 'confirmada', f1 = ok ? r.f1 || p.f1 : p.f1, f2 = ok ? r.f2 || p.f2 : p.f2, t = tipoDe(r);
-    const nom = esc([...String(r.servicio || '').split(' · ').slice(1).filter(x => !/^d[ií]as? \d|^\d+ noches?$/.test(x)), ok && r.nombre ? r.nombre : r.proveedor].filter(Boolean).join(' · ') || r.servicio) + (ok && /^https?:/.test(r.link || '') ? ` <a href="${esc(r.link)}" target=_blank rel=noopener>↗</a>` : '');
-    const nt = [...String(r.servicio || '').split(' · ').slice(1).filter(x => !/^d[ií]as? \d|^\d+ noches?$/.test(x)), ok && r.nombre ? r.nombre : r.proveedor].filter(Boolean).join(' · ') || r.servicio;
-    const cod = ok && r.codigo ? ` <span class="chip ve" style="font-size:11px">${esc(r.codigo)}</span>` : '';
-    const pend = ok ? '' : ' <span class="chip op" style="font-size:11px">sin reservar</span>';
-    const ico = (PASOS.find(x => x.id === pasoDe(r)) || {}).ico || '•';
-    if (t === 'Hotel') { add(f1, `🏨 Check-in ${nom}${cod}${pend}`, ok, '15:00'); add(f2, `🏨 Check-out ${nom}`, ok, '07:00'); if (f1 && f2) hoteles.push({ f1, f2, nom: esc(nt) }); }
-    else if (t === 'Aéreo') { add(f1, `✈️ ${esIV(r) ? 'Vuelo de ida · ' : ''}${nom}${r.hora ? ' · ' + esc(r.hora) : ''}${cod}${pend}`, ok, r.hora); if (esIV(r)) add(f2, `✈️ Vuelo de vuelta · ${nom}${r.hora2 ? ' · ' + esc(r.hora2) : ''}${cod}`, ok, r.hora2); }
-    else if (/^Asistencia/.test(t) && !f1 && sale) add(sale, `${ico} ${nom} <span class=mut>(cubre todo el viaje)</span>${cod}${pend}`, ok, '00:00');
-    else if (f1) add(f1, `${ico} ${nom}${r.hora ? ' · ' + esc(r.hora) : ''}${cod}${pend}`, ok, r.hora);
-    else add('sin', `${ico} ${nom}${cod}${pend}`, ok);
-    if (sale && vuelve && (f1 && (f1 < sale || f1 > vuelve) || f2 && f2 > vuelve)) problemas.push(`${esc(nt)}: tiene fechas fuera del viaje (${lindo(sale)} al ${lindo(vuelve)}).`);
-    // traslados desde el aeropuerto: tienen que ser el día que llega el vuelo, y después de que aterriza
-    if (ok && /traslado/i.test(t) && /aeropuerto/i.test(r.servicio + ' ' + (r.nombre || '')) && f1 && llegadas.length) {
-      const l = llegadas.find(l => l.sale <= f1 && f1 <= mas(l.f, 1)) || llegadas[0];
-      if (l && l.f !== f1) problemas.push(`El traslado "${esc(nt)}" es el ${lindo(f1)} pero el vuelo ${l.vuelo} llega el ${lindo(l.f)}${l.h ? ' a las ' + l.h : ''}.`);
-      else if (l && r.hora && l.h && r.hora < l.h) problemas.push(`El traslado "${esc(nt)}" es a las ${r.hora} y el vuelo ${l.vuelo} aterriza a las ${l.h}.`);
+    const p = plan(r, k), ok = r.estado === 'confirmada', f1 = ok ? r.f1 || p.f1 : p.f1, f2 = ok ? r.f2 || p.f2 : p.f2, t = tipoDe(r), pt = partes(r);
+    const base = { ok, cod: ok ? r.codigo : null, link: ok && /^https?:/.test(r.link || '') ? r.link : null };
+    const nombre = (ok && r.nombre) || sinAgencia(r.proveedor) || pt.join(' · ');
+    if (t === 'Hotel') {
+      const ciudad = pt[0] || '', est = pt.find(x => /★/.test(x)) || '';
+      const sub = [ciudad, est, f1 && f2 ? `${noches(f1, f2)} noches` : '', ok ? r.nota : ''].filter(Boolean).join(' · ');
+      const ci = add(f1, { ...base, ico: '🏨', hora: '15:00', sinHora: true, tit: `Check-in · ${nombre}`, sub });
+      add(f2, { ...base, cod: null, ico: '🏨', hora: '07:00', sinHora: true, tit: `Check-out · ${nombre}`, sub: ciudad });
+      if (f1 && f2) hoteles.push({ f1, f2, nom: nombre, ciudad, ev: ci });
+    } else if (t === 'Aéreo') {
+      const tr = d => tramos.find(x => x.fecha === d);
+      const fila = (f, hora, rot) => { const x = tr(f); return add(f, { ...base, ico: '✈️', hora: x?.sale || hora, tit: `${rot}${x ? `${x.aer} ${x.vuelo}` : (sinAgencia(r.proveedor) || '')}`, sub: x ? `${x.desde} → ${x.hasta}${x.llega ? ` · llega ${x.llega}${x.llega_fecha && x.llega_fecha !== x.fecha ? ' del día siguiente' : ''}` : ''}` : pt.filter(y => !/ida y vuelta|interno/i.test(y)).join(' · ') }); };
+      fila(f1, r.hora, esIV(r) ? 'Vuelo de ida · ' : 'Vuelo · '); if (esIV(r)) fila(f2, r.hora2, 'Vuelo de vuelta · ');
+    } else {
+      const ico = { Tren: '🚆', Ferry: '⛴️', Bus: '🚌', Auto: '🚗' }[t] || (PASOS.find(x => x.id === pasoDe(r)) || {}).ico || '•';
+      const e = { ...base, ico, hora: r.hora, tit: nombre, sub: [pt.length && nombre !== pt.join(' · ') ? pt.join(' · ') : '', ok ? r.nota : ''].filter(Boolean).join(' · ') };
+      if (/^Asistencia/.test(t) && !f1 && sale) add(sale, { ...e, hora: '00:00', sinHora: true, sub: ['Cubre todo el viaje', ok ? r.nota : ''].filter(Boolean).join(' · ') });
+      else if (f1) { const ev1 = add(f1, e);
+        if (ok && /traslado/i.test(t) && /aeropuerto/i.test(r.servicio + ' ' + (r.nombre || '')) && llegadas.length) {
+          const l = llegadas.find(l => l.sale <= f1 && f1 <= mas(l.f, 1)) || llegadas[0];
+          if (l && l.f !== f1) { ev1.warn = true; problemas.push(`El traslado "${esc(nombre)}" es el ${lindo(f1)} pero el vuelo ${l.vuelo} llega el ${lindo(l.f)}${l.h ? ' a las ' + l.h : ''}.`); }
+          else if (l && r.hora && l.h && r.hora < l.h) { ev1.warn = true; problemas.push(`El traslado "${esc(nombre)}" es a las ${r.hora} y el vuelo ${l.vuelo} aterriza a las ${l.h}.`); }
+        }
+        if (ok && ['Excursión', 'Otro'].includes(t) && r.hora) { const l = llegadas.find(l => l.f === f1 && l.h && r.hora < l.h); if (l) { ev1.warn = true; problemas.push(`"${esc(nombre)}" es el ${lindo(f1)} a las ${r.hora} y ese día el vuelo ${l.vuelo} aterriza a las ${l.h}.`); } }
+      } else add('sin', e);
     }
-  }
-  for (const r of reservas.filter(r => r.estado === 'confirmada' && ['Excursión', 'Otro'].includes(tipoDe(r)) && r.f1 && r.hora)) {
-    const l = llegadas.find(l => l.f === r.f1 && l.h && r.hora < l.h);
-    if (l) problemas.push(`"${esc(r.nombre || String(r.servicio).split(' · ').slice(1).join(' · '))}" es el ${lindo(r.f1)} a las ${r.hora} y ese día el vuelo ${l.vuelo} aterriza a las ${l.h}.`);
+    if (sale && vuelve && (f1 && (f1 < sale || f1 > vuelve) || f2 && f2 > vuelve)) problemas.push(`${esc(nombre)}: tiene fechas fuera del viaje (${lindo(sale)} al ${lindo(vuelve)}).`);
   }
   // el primer hotel: si el check-in es antes de llegar, se paga una noche que no se usa
   const primero = [...hoteles].sort((a, b) => a.f1 < b.f1 ? -1 : 1)[0], ida = [...llegadas].sort((a, b) => a.f < b.f ? -1 : 1)[0];
-  if (primero && ida && primero.f1 < ida.f) problemas.push(`El check-in de ${primero.nom} es el ${lindo(primero.f1)} pero llegan el ${lindo(ida.f)} (vuelo ${ida.vuelo}): ¿se está pagando una noche que no van a usar?`);
+  if (primero && ida && primero.f1 < ida.f) { if (primero.ev) primero.ev.warn = true; problemas.push(`El check-in de ${esc(primero.nom)} es el ${lindo(primero.f1)} pero llegan el ${lindo(ida.f)} (vuelo ${ida.vuelo}): ¿se está pagando una noche que no van a usar?`); }
   // noches sin hotel o con dos hoteles
   if (sale && vuelve && hoteles.length) for (let f = sale; f < vuelve; f = mas(f, 1)) {
     const h = hoteles.filter(x => x.f1 <= f && f < x.f2);
     if (!h.length) problemas.push(`La noche del ${lindo(f)} no tiene hotel.`);
-    else if (h.length > 1) problemas.push(`La noche del ${lindo(f)} hay dos hoteles: ${h.map(x => x.nom).join(' y ')}.`);
+    else if (h.length > 1) problemas.push(`La noche del ${lindo(f)} hay dos hoteles: ${h.map(x => esc(x.nom)).join(' y ')}.`);
   }
   const dias = [];
   if (sale && vuelve) for (let f = sale, n = 1; f <= vuelve; f = mas(f, 1), n++) dias.push([f, n]);
   for (const f of Object.keys(ev).filter(f => f !== 'sin' && !dias.some(d => d[0] === f)).sort()) dias.push([f, null]);
   dias.sort((a, b) => a[0] < b[0] ? -1 : 1);
-  const html = `<div style="margin-top:6px">${dias.map(([f, n]) => `<div style="display:flex;gap:12px;padding:8px 0;border-bottom:1px solid #F0F2F4"><div style="min-width:120px"><b>${n ? 'Día ' + n : 'Fuera del viaje'}</b><div class=mut style="font-size:12px">${lindo(f)}</div></div><div style="flex:1">${(ev[f] || []).sort((a, b) => a.h < b.h ? -1 : a.h > b.h ? 1 : 0).map(e => `<div style="${e.ok ? '' : 'color:#8A93A0'}">${e.txt}</div>`).join('') || '<span class=mut>—</span>'}</div></div>`).join('')}
-    ${ev.sin ? `<div style="padding:8px 0"><b>Sin fecha</b>${ev.sin.map(e => `<div style="${e.ok ? '' : 'color:#8A93A0'}">${e.txt}</div>`).join('')}</div>` : ''}</div>`;
+  const fila = e => `<div style="display:grid;grid-template-columns:48px 24px 1fr auto;gap:8px;align-items:center;padding:8px 10px;margin:5px 0;background:${e.warn ? '#FDF3F4' : '#fff'};border:1px solid ${e.warn ? '#E8B4B8' : '#EEF1F4'};border-left:4px solid ${e.warn ? '#B84A53' : COLOR[e.ico] || '#C9D3DD'};border-radius:8px;${e.ok ? '' : 'opacity:.6'}">
+      <span style="font-size:13px;font-weight:600;color:#1F3A4D">${e.sinHora || !e.hora ? '' : esc(e.hora)}</span><span style="font-size:17px">${e.ico}</span>
+      <span><b>${esc(e.tit)}</b>${e.warn ? ' <span style="color:#B84A53;font-weight:700">⚠️</span>' : ''}${e.sub ? `<div class=mut style="font-size:13px">${esc(e.sub)}</div>` : ''}</span>
+      <span style="display:flex;gap:6px;align-items:center;white-space:nowrap">${e.ok ? (e.cod ? `<span class="chip ve" style="font-size:11px">${esc(e.cod)}</span>` : '') : '<span class="chip op" style="font-size:11px">sin reservar</span>'}${e.link ? `<a href="${esc(e.link)}" target=_blank rel=noopener title="Abrir link" style="text-decoration:none">↗</a>` : ''}</span></div>`;
+  const noche = f => { const h = hoteles.find(x => x.f1 <= f && f < x.f2); return h ? `🌙 Duermen en ${esc(h.ciudad || h.nom)}` : ''; };
+  const html = `<div style="margin-top:8px">${dias.map(([f, n]) => `<div style="padding:10px 0;border-top:1px solid #E6EAEE">
+      <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><b style="font-size:15px">${n ? 'Día ' + n : 'Fuera del viaje'} <span class=mut style="font-weight:400;font-size:13px">· ${lindo(f)}</span></b><span class=mut style="font-size:12px">${noche(f)}</span></div>
+      ${(ev[f] || []).sort((a, b) => a.orden < b.orden ? -1 : a.orden > b.orden ? 1 : 0).map(fila).join('') || '<div class=mut style="font-size:13px;padding:4px 0">Día libre</div>'}</div>`).join('')}
+    ${ev.sin ? `<div style="padding:10px 0;border-top:1px solid #E6EAEE"><b>Sin fecha</b>${ev.sin.map(fila).join('')}</div>` : ''}</div>`;
   return { html, problemas };
 }
 
@@ -280,7 +292,40 @@ async function alertaInicio() {
       <div style="font-size:13px;${urg(c) ? 'color:#B84A53;font-weight:700' : 'color:#6B7580'}">${c.dias != null ? (c.dias <= 0 ? 'El viaje ya salió' : `Viajan en ${c.dias} día${c.dias > 1 ? 's' : ''}`) : 'Sin fecha de viaje'} · en Reservando hace ${c.hace} día${c.hace === 1 ? '' : 's'}</div></a>`; }).join('')}</div>`;
 }
 
-function rutas(app, { wrap, log }) {
+// ——— catálogo: cada cosa que se reserva queda guardada para la próxima cotización ———
+async function alCatalogo(r, k) {
+  const t = tipoDe(r); if (t === 'Aéreo' || !r.nombre && !r.proveedor) return;
+  const pt = String(r.servicio || '').split(' · ').slice(1).filter(x => !/^d[ií]as? \d|^\d+ noches?$/.test(x));
+  const nombre = r.nombre || sinAgencia(r.proveedor), ciudad = t === 'Hotel' || t === 'Excursión' ? pt[0] || null : pt[0] || null, categoria = pt.find(x => /★/.test(x)) || null;
+  const agencia = (/\(([^)]+)\)/.exec(r.proveedor || '') || [])[1] || null;
+  const pax = Math.max(1, +k?.pax || 1), n = t === 'Hotel' ? noches(r.f1, r.f2) : 0;
+  const unidad = t === 'Hotel' ? 'noche' : 'persona', cu = r.costo == null ? null : Math.round((t === 'Hotel' ? r.costo / Math.max(1, n) : r.costo / pax) * 100) / 100;
+  await q(`insert into catalogo(tipo, nombre, ciudad, categoria, proveedor, link, costo, moneda, unidad, costo_unidad, nota, ultimo_caso) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+    on conflict (lower(tipo), lower(nombre), lower(coalesce(ciudad,''))) do update set categoria=coalesce(excluded.categoria, catalogo.categoria), proveedor=coalesce(excluded.proveedor, catalogo.proveedor), link=coalesce(excluded.link, catalogo.link),
+      costo=coalesce(excluded.costo, catalogo.costo), moneda=excluded.moneda, unidad=excluded.unidad, costo_unidad=coalesce(excluded.costo_unidad, catalogo.costo_unidad), nota=coalesce(excluded.nota, catalogo.nota),
+      veces=catalogo.veces + 1, ultimo_caso=excluded.ultimo_caso, actualizado=now()`,
+    [/^Asistencia/.test(t) ? 'Asistencia' : t, nombre, ciudad, categoria, agencia, /^https?:/.test(r.link || '') ? r.link : null, r.costo, k?.moneda || 'USD', unidad, cu, r.nota || null, r.caso_id]);
+}
+
+function rutas(app, { wrap, log, page }) {
+  setTimeout(async () => { try {
+    if ((await one('select count(*)::int n from catalogo')).n) return;
+    for (const r of await q(`select * from reservas where estado='confirmada'`)) await alCatalogo(r, await one(`select * from cotizaciones where caso_id=$1 and estado='aceptada' order by id desc limit 1`, [r.caso_id]));
+  } catch (e) { console.error('catálogo inicial', e.message); } }, 5000);
+  app.get('/catalogo', wrap(async (req, res) => {
+    const b = String(req.query.q || '').trim(), t = String(req.query.tipo || '');
+    const filas = await q(`select * from catalogo where ($1 = '' or nombre ilike '%'||$1||'%' or ciudad ilike '%'||$1||'%' or proveedor ilike '%'||$1||'%') and ($2 = '' or tipo = $2) order by tipo, ciudad nulls last, nombre`, [b, t]);
+    const tipos = (await q('select tipo, count(*)::int n from catalogo group by tipo order by tipo'));
+    const ICO = { Hotel: '🏨', Traslado: '🚐', Tren: '🚆', Ferry: '⛴️', Bus: '🚌', Auto: '🚗', 'Excursión': '🎟️', Asistencia: '🛡️', Otro: '•' };
+    const th = 'style="text-align:left;padding:6px 8px;border-bottom:2px solid #E1E5EA;font-size:12px;color:#6B7580;text-transform:uppercase"', td = 'style="padding:7px 8px;border-bottom:1px solid #F0F2F4;vertical-align:top"';
+    page(req, res, 'Catálogo', `<h1>Catálogo</h1><p class=mut>Todo lo que ya reservaron (hoteles, traslados, excursiones, asistencias) queda guardado acá solo, con el último costo. Sirve para la próxima cotización.</p>
+      <form class=row style="gap:8px;margin:10px 0;flex-wrap:wrap"><input name=q value="${esc(b)}" placeholder="Buscar: Roma, Quirinale, Booking…" style="max-width:320px"><select name=tipo style="width:auto"><option value="">Todo</option>${tipos.map(x => `<option${x.tipo === t ? ' selected' : ''}>${esc(x.tipo)}</option>`).join('')}</select><button>Buscar</button></form>
+      <div class=card style="overflow-x:auto">${filas.length ? `<table style="width:100%;border-collapse:collapse;font-size:14px"><tr><th ${th}>Qué</th><th ${th}>Dónde</th><th ${th}>Proveedor</th><th ${th} style="text-align:right">Último costo</th><th ${th}>Notas</th><th ${th}>Veces</th><th ${th}></th></tr>
+        ${filas.map(x => `<tr><td ${td}>${ICO[x.tipo] || '•'} <b>${esc(x.nombre)}</b>${x.categoria ? ` <span class=mut>${esc(x.categoria)}</span>` : ''}</td><td ${td}>${esc(x.ciudad || '')}</td><td ${td}>${esc(x.proveedor || '')}</td>
+          <td ${td} style="text-align:right">${x.costo_unidad != null ? `<b>${plata(x.costo_unidad, x.moneda)}</b> <span class=mut>por ${esc(x.unidad)}</span>` : '—'}<div class=mut style="font-size:12px">${new Date(x.actualizado).toLocaleDateString('es-AR', { month: 'short', year: 'numeric' })}</div></td>
+          <td ${td} class=mut>${esc(x.nota || '')}</td><td ${td}>${x.veces}</td><td ${td} style="white-space:nowrap">${x.link ? `<a href="${esc(x.link)}" target=_blank rel=noopener>web ↗</a>` : ''}${x.ultimo_caso ? ` · <a href="/caso/${x.ultimo_caso}">último viaje</a>` : ''}</td></tr>`).join('')}</table>` : '<p class=mut>Todavía no hay nada. Se va llenando solo cuando marcan cosas como reservadas.</p>'}</div>`);
+  }));
+
   app.post('/reserva/:id/marcar', wrap(async (req, res) => {
     const b = req.body, r0 = await one('select * from reservas where id=$1', [req.params.id]); if (!r0) return res.status(404).send('No existe');
     const t = tipoDe(r0), f = x => /^\d{4}-\d{2}-\d{2}$/.test(x || '') ? x : null, cod = String(b.codigo || '').trim().slice(0, 60);
@@ -293,6 +338,7 @@ function rutas(app, { wrap, log }) {
       [r0.id, cod, f(b.f1), f(b.f2), String(b.hora || '').slice(0, 5), String(b.hora2 || '').slice(0, 5), req.session.quien, String(b.nombre || '').trim().slice(0, 150), link, costo, String(b.nota || '').trim().slice(0, 300)]);
     await log(r.caso_id, req.session.quien, `Reservado: ${r.servicio}${r.f1 ? ' · ' + lindo(r.f1) + (r.f2 ? ' → ' + lindo(r.f2) : '') : ''}${r.codigo ? ' (código ' + r.codigo + ')' : ''}.`);
     if (t === 'Aéreo') await checkins(r, b);
+    else await alCatalogo(r, await one(`select * from cotizaciones where caso_id=$1 and estado='aceptada' order by id desc limit 1`, [r.caso_id]));
     res.redirect(`/caso/${r.caso_id}#reservar`);
   }));
 
