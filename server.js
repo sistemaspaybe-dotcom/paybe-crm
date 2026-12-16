@@ -27,6 +27,7 @@ app.use(express.urlencoded({ extended: false, limit: '15mb' })); // 15 MB: los c
 app.use(registro.middleware); // registro: de acá en adelante todo queda anotado
 require('./src/rutas').publica(app, { wrap: f => (req, res, next) => Promise.resolve(f(req, res, next)).catch(next) });
 require('./src/viaje').publica(app, { wrap: f => (req, res, next) => Promise.resolve(f(req, res, next)).catch(next) });
+require('./src/ficha').publica(app, { wrap: f => (req, res, next) => Promise.resolve(f(req, res, next)).catch(next) });
 app.use(cookieSession({ name: 's', secret: process.env.SESSION_SECRET || 'cambiar-en-produccion', maxAge: 30 * 864e5, sameSite: 'lax', secure: process.env.NODE_ENV === 'production' }));
 const wrap = f => (req, res, next) => Promise.resolve(f(req, res, next)).catch(next);
 const page = (req, res, titulo, body, activo) => res.send(layout(titulo, body, { quien: req.session.quien, activo }));
@@ -319,6 +320,7 @@ app.post('/reserva/:id/toggle', wrap(async (req, res) => {
 }));
 require('./src/viaje').rutas(app, { wrap, log });
 require('./src/reservas').rutas(app, { wrap, log, page });
+require('./src/ficha').rutas(app, { wrap, log });
 require('./src/rutas')(app, { wrap, page, log, hace });
 require('./src/grupos')(app, { wrap, page, log });
 // acciones de etapa

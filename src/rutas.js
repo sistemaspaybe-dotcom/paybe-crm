@@ -478,7 +478,18 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
         <p style="margin:8px 0 10px">Cargá cada pasajero abajo y subí su pasaporte o DNI (y lo que haga falta) a medida que llegan.${faltanDocs ? ` <b style="color:#B84A53">Falta${faltanDocs > 1 ? 'n' : ''} ${faltanDocs} pasajero${faltanDocs > 1 ? 's' : ''} con documento.</b>` : ' <b style="color:var(--verde)">✓ Están todos.</b>'}</p>
         <div class="row">${acc}</div>${faltanDocs ? '<p class=mut style="margin-top:6px;font-size:13px">Podés pasar igual a Reservando si ya tenés lo necesario para reservar.</p>' : ''}</div>`;
     } else if (c.fase === 'venta' && c.etapa === 'reservando') {
-      proximo = require('./reservas').tarjeta(c, reservas, cots.find(x => x.estado === 'aceptada'), pasajeros, acc, req.query.paso, await q('select * from pnrs where caso_id=$1 order by id', [c.id]), await q('select * from vuelos where caso_id=$1 order by sale nulls last, id', [c.id]));
+      proximo = require('./reservas').tarjeta(c, reservas, cots.find(x => x.estado === 'aceptada'), pasajeros, acc, req.query.paso, await q('select * from pnrs where caso_id=$1 order by id', [c.id]), await q('select * from vuelos where caso_id=$1 order by sale nulls last, id', [c.id]), await q(`select * from catalogo where tipo='Hotel'`), await (async () => { const F = require('./ficha'), d = await F.datos(c.id); return d && { f: d.f, faltan: F.faltantes(d) }; })());
+    } else if (c.fase === 'venta' && c.etapa === 'saldo') {
+      // saldo: cuando termina de pagar, se le manda la ficha de viaje (vouchers)
+      const kV = cots.find(x => x.estado === 'aceptada'), mon = kV?.moneda || 'USD', nV = kV?.pax || 1, total = kV?.precio_pp ? Math.round(kV.precio_pp * nV) : null;
+      const enMon = p => (p.moneda || 'USD') === mon ? Number(p.monto) || 0 : p.tipo_cambio ? (mon === 'USD' ? (Number(p.monto) || 0) / Number(p.tipo_cambio) : (Number(p.monto) || 0) * Number(p.tipo_cambio)) : 0;
+      const falta = total ? Math.max(0, total - pagos.reduce((a, p) => a + enMon(p), 0)) : null, pago = falta != null && falta < 1;
+      const tok = await require('./ficha').token(c.id), link = `${require('./db').linkURL() || ''}/f/${tok}`;
+      const msg = `¡Hola ${reglas.primerNombre(c.nombre)}! Ya está todo listo para tu viaje ✈️ Acá tenés la documentación con los vuelos, los hoteles y todas las reservas: ${link}\nLa podés descargar en PDF. Cualquier duda, escribinos. ¡Buen viaje!`;
+      proximo = `<div class="card" style="border:2px solid var(--verde)"><div class="row" style="justify-content:space-between"><h2 style="margin:0">👉 Próximo paso: ${pago ? 'mandarle la documentación de viaje' : 'que termine de pagar'}</h2><span class="chip ${pago ? 've' : 'op'}">${pago ? 'Pagó todo' : falta != null ? 'Falta ' + dinero(falta, mon) : 'Saldo'}</span></div>
+        ${pago ? `<p style="margin:8px 0">Ya pagó todo: mandale la ficha de viaje con los vouchers. Revisala antes con <a href="/caso/${c.id}/ficha" target=_blank>👁 Ver la ficha</a>.</p>
+          <textarea id=msg_ficha rows=4>${esc(msg)}</textarea><div class=row style="margin-top:8px;gap:8px;flex-wrap:wrap"><button type=button onclick="navigator.clipboard.writeText(document.getElementById('msg_ficha').value);this.textContent='✓ Copiado'">Copiar mensaje</button><a class=btn href="/caso/${c.id}/ficha?pdf=1" target=_blank>⬇ Descargar PDF</a>${acc}</div>`
+        : `<p style="margin:8px 0">La documentación de viaje (<a href="/caso/${c.id}/ficha" target=_blank>ver la ficha</a>) se le manda cuando termine de pagar. Cargá los pagos abajo, en Pagos.</p><div class="row">${acc}</div>`}</div>`;
     } else if (acc) {
       proximo = `<div class="card" style="border:2px solid var(--verde)"><h2 style="margin:0">👉 Próximo paso</h2><p style="margin:6px 0 10px">${esc(GUIA[c.etapa] || '')}</p><div class="row">${acc}</div></div>`;
     }
