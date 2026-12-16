@@ -14,7 +14,7 @@ const CSS = `<style>
 .embudo{display:flex;gap:4px;margin-top:10px}.embudo a{flex:1;min-width:0;border-radius:8px;padding:8px 6px;text-align:center;color:inherit;font-size:12px;line-height:1.2}
 .embudo b{display:block;font-size:18px}.embudo a{overflow-wrap:anywhere;hyphens:auto}.embudo .cero{opacity:.45}
 .fases{display:flex;gap:4px;font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#5A6670}
-.cols{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;align-items:start}
+.cols{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;align-items:start}
 .col{background:#fff;border:1px solid var(--linea);border-radius:14px;overflow:hidden}
 .col>h2{font-size:20px;padding:14px 16px 10px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #F0E6E1}
 .col>h2 .num{font:700 13px Figtree,system-ui;background:var(--c);color:#fff;border-radius:999px;padding:2px 10px}
@@ -46,6 +46,7 @@ const CSS = `<style>
 .pill{font-size:14px}
 .porfase{display:flex;gap:6px;margin-top:14px;padding-top:12px;border-top:1px solid #F0E6E1;flex-wrap:wrap}.porfase a{flex:1;min-width:0;overflow-wrap:anywhere;text-align:center;padding:8px 6px;border-radius:10px;background:#F7F1EE;color:#1F3A4D;font-size:13px;font-weight:700;text-decoration:none}.porfase a b{display:block;font-size:20px}.porfase a.cero{opacity:.45}.porfase a:hover{background:#F0E4DF}
 @media (max-width:900px){.anillos{grid-template-columns:1fr}.an .cuerpo{grid-template-columns:110px 1fr;gap:14px}.an{padding:16px}.dona{width:110px;height:110px}.dona .cen b{font-size:28px}.dona .cen span{font-size:11px;margin-top:2px}.pill{font-size:13px;padding:6px 10px}}
+@media (max-width:1200px){.cols{grid-template-columns:repeat(2,1fr)}}
 @media (max-width:900px){.kpis{grid-template-columns:repeat(2,1fr)}.cols,.dos{grid-template-columns:1fr}.embudo{overflow-x:auto;padding-bottom:4px}.embudo a{flex:0 0 76px;font-size:11px}.fases{display:none}.kpi .n{font-size:28px}}
 </style>`;
 
@@ -77,18 +78,23 @@ module.exports = (app, { wrap, page }) => {
   app.get('/', wrap(async (req, res) => {
     const hoy = hoyAR();
     const DESTS = `(select json_agg(json_build_object('id',d.id,'nombre',d.nombre,'estado',d.estado) order by d.id) from destinos d where d.caso_id=c.id and d.estado<>'descartado') dests`;
-    const [chats, cotizar, cobrar, avisos, etapas, salidas, vencen] = await Promise.all([
+    // lo que pagó cada cliente, en la moneda de su cotización
+    const PAGADO = `coalesce((select sum(case when coalesce(pg.moneda,'USD')=coalesce(k.moneda,'USD') then pg.monto when pg.tipo_cambio>0 then (case when coalesce(k.moneda,'USD')='USD' then pg.monto/pg.tipo_cambio else pg.monto*pg.tipo_cambio end) else 0 end)
+      from pagos pg where pg.caso_id=c.id),0)::float`;
+    const KOK = `left join lateral (select moneda from cotizaciones where caso_id=c.id and estado='aceptada' order by id desc limit 1) k on true`;
+    const [chats, cotizar, cobrar, avisos, etapas, salidas, vencen, reservar, chk] = await Promise.all([
       conv.sinContestar(),
       q(`select c.*, p.nombre, ${DESTS} from casos c join personas p on p.id=c.persona_id
          where c.fase='lead' and (c.etapa in ('para_cotizar','cotizando','recotizar') or c.borrador is not null)
          order by c.borrador is null, c.actualizado limit 30`),
-      q(`select c.*, p.nombre, ${DESTS},
+      q(`select * from (select c.*, p.nombre, ${DESTS}, ${PAGADO} pagado, coalesce(k.moneda,'USD') mon,
            (select max(creado) from mensajes m where m.caso_id=c.id and not m.entrante) ult_nuestro
-         from casos c join personas p on p.id=c.persona_id
+         from casos c join personas p on p.id=c.persona_id ${KOK}
          where (c.fase='oportunidad' and c.etapa in ('le_intereso','falta_sena','sena_pagada'))
-            or (c.fase='venta' and c.etapa in ('pedir_docs','docs','reservando','saldo'))
-            or (c.fase='lead' and c.etapa='esperando' and c.actualizado < now() - interval '3 days')
-         order by c.actualizado limit 30`),
+            or (c.fase='venta' and c.etapa not in ('fin') and c.total is not null)
+            or (c.fase='lead' and c.etapa='esperando' and c.actualizado < now() - interval '3 days')) x
+         where x.fase<>'venta' or x.total - x.pagado >= 1
+         order by (x.fase='venta' and x.sale is not null) desc, x.sale nulls last, x.actualizado limit 40`),
       q(`select a.*, p.nombre, c.id caso from avisos a left join casos c on c.id=a.caso_id left join personas p on p.id=c.persona_id
          where not a.hecho and (a.caso_id is null or c.id is not null) order by a.para limit 30`),
       q(`select fase, etapa, count(*)::int n, coalesce(sum(total),0)::float total from casos where fase<>'baja' group by 1,2`),
@@ -100,17 +106,29 @@ module.exports = (app, { wrap, page }) => {
          where k.estado='mandada' and c.fase='lead' and c.etapa in ('esperando','recotizar')
            and k.valida_hasta between (now() at time zone 'America/Argentina/Buenos_Aires')::date - 7 and (now() at time zone 'America/Argentina/Buenos_Aires')::date + 3
          order by k.valida_hasta limit 20`),
+      // clientes con cosas por reservar (o juntando documentos para reservar)
+      q(`select c.*, p.nombre, ${DESTS}, (select count(*) from reservas r where r.caso_id=c.id and r.estado<>'no_aplica')::int n_res,
+           (select count(*) from reservas r where r.caso_id=c.id and r.estado='confirmada')::int n_ok
+         from casos c join personas p on p.id=c.persona_id where c.fase='venta' and c.etapa in ('pedir_docs','docs','reservando') order by c.sale nulls last, c.actualizado limit 30`),
+      // check-ins: abiertos sin terminar y los que abren en los próximos 3 días
+      q(`select v.*, p.nombre, c.id caso, v.sale - make_interval(hours => coalesce(v.horas,48)) abre from vuelos v join casos c on c.id=v.caso_id join personas p on p.id=c.persona_id
+         where v.hecho_en is null and v.sale is not null and v.sale > now() - interval '12 hours' and c.fase='venta'
+           and v.sale - make_interval(hours => coalesce(v.horas,48)) < now() + interval '3 days' order by abre`),
     ]);
     const n = (f, e) => etapas.filter(r => r.fase === f && (!e || [].concat(e).includes(r.etapa))).reduce((s, r) => s + r.n, 0);
-    const porCobrar = etapas.filter(r => (r.fase === 'oportunidad' && r.etapa !== 'sena_pagada') || (r.fase === 'venta' && r.etapa === 'saldo')).reduce((s, r) => s + r.total, 0);
+    for (const c of cobrar) { c.total = Number(c.total) || 0; c.pagado = Number(c.pagado) || 0; }
+    const enUSD = c => c.mon === 'ARS' ? 0 : c.fase === 'venta' ? Math.max(0, c.total - c.pagado) : c.etapa === 'sena_pagada' ? 0 : c.total;
+    const porCobrar = cobrar.reduce((a, c) => a + enUSD(c), 0);
+    const chkAbiertos = chk.filter(v => new Date(v.abre) <= new Date()), chkProx = chk.filter(v => new Date(v.abre) > new Date());
+    const debe = cobrar.filter(c => c.fase === 'venta');
     const vencidos = avisos.filter(a => String(a.para.toISOString?.().slice(0, 10) || a.para) < hoy).length;
     const chatsViejos = chats.filter(m => minDesde(m.ult_en) > 1440).length;
 
     // ---- arriba: saludo y números ----
     const quien = req.session.quien && req.session.quien !== 'Equipo' ? req.session.quien : '';
     const fechaLarga = new Date().toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'America/Argentina/Buenos_Aires' });
-    const pendientes = chats.length + cotizar.length + cobrar.length;
-    const resumen = pendientes ? `Hay ${pendientes} cosas para mover hoy${chatsViejos ? `; ${chatsViejos === 1 ? '1 chat espera' : chatsViejos + ' chats esperan'} hace más de un día` : ''}.` : 'Está todo al día. 🙌';
+    const pendientes = chats.length + cotizar.length + cobrar.length + reservar.length + chkAbiertos.length;
+    const resumen = pendientes ? `${chkAbiertos.length ? `<b style="color:#B84A53">✈️ ${chkAbiertos.length} check-in${chkAbiertos.length > 1 ? 's' : ''} para hacer ya.</b> ` : ''}Hay ${pendientes} cosas para mover hoy${chatsViejos ? `; ${chatsViejos === 1 ? '1 chat espera' : chatsViejos + ' chats esperan'} hace más de un día` : ''}.` : 'Está todo al día. 🙌';
     const R = '#C24B55', A = '#B7791F', AZ = '#2B5C7A', V = '#2F7A50', G = '#8A97A3';
     const mChats = chats.map(m => minDesde(m.ult_en));
     const hoyAv = avisos.filter(a => String(a.para.toISOString?.().slice(0, 10) || a.para) === hoy).length;
@@ -129,11 +147,12 @@ module.exports = (app, { wrap, page }) => {
         { n: n('oportunidad', 'le_intereso'), t: 'mandar datos de la seña', c: R },
         { n: n('oportunidad', 'falta_sena'), t: 'falta la seña', c: A },
         { n: n('oportunidad', 'sena_pagada'), t: 'seña pagada: pasar a Clientes', c: AZ },
-        { n: n('venta', 'saldo'), t: 'falta el saldo', c: V }], n('oportunidad') + n('venta', 'saldo'), 'por cobrar', '#cobrar')}
-      ${tarjeta(A, '🔔', 'Recordatorios', `${salidas.length ? salidas.length + ' salida' + (salidas.length > 1 ? 's' : '') + ' en los próximos 30 días' : 'Avisos que dejó el equipo o el sistema'}`, [
-        { n: vencidos, t: 'vencidos', c: R },
-        { n: hoyAv, t: 'para hoy', c: A },
-        { n: avisos.length - vencidos - hoyAv, t: 'próximos', c: AZ }], vencidos + hoyAv, 'para hoy', '#recordatorios')}
+        { n: debe.length, t: 'pagaron la seña y falta el resto', c: V }], n('oportunidad') + debe.length, 'por cobrar', '#cobrar')}
+      ${tarjeta(A, '🧳', 'Reservas y check-ins', chkAbiertos.length ? `<b style="color:#B84A53">${chkAbiertos.length} check-in${chkAbiertos.length > 1 ? 's' : ''} para hacer ya</b>` : 'Lo que hay que reservar y los check-ins', [
+        { n: chkAbiertos.length, t: 'check-ins para hacer ya', c: R, href: '#checkins' },
+        { n: chkProx.length, t: 'check-ins en los próximos 3 días', c: A, href: '#checkins' },
+        { n: reservar.filter(c => c.etapa === 'reservando').length, t: 'reservando', c: AZ, href: '#reservar' },
+        { n: reservar.filter(c => c.etapa !== 'reservando').length, t: 'juntando documentos', c: G, href: '#reservar' }], chkAbiertos.length + reservar.length, 'para hacer', '#reservar')}
     </div>`;
 
     // ---- columna 1: contestar ----
@@ -162,21 +181,32 @@ module.exports = (app, { wrap, page }) => {
       if (c.etapa === 'le_intereso') { estado = '🎉 Dijo que sí: mandarle los datos de la seña'; boton = `<form method=post action=/caso/${c.id}/datos_sena><button class="p">Ya le mandé los datos</button></form>`; }
       else if (c.etapa === 'falta_sena') { const d = dias(c.datos_sena_en || c.actualizado); estado = `Falta la seña · le mandamos los datos hace ${d} d`; boton = `<a class="btn g" href="/caso/${c.id}">Llegó la seña</a>${d >= 3 ? `<a class="btn" href="/caso/${c.id}#chat">Preguntarle</a>` : ''}`; }
       else if (c.etapa === 'sena_pagada') { estado = 'Seña pagada: pasar a Clientes y reservar'; boton = `<form method=post action=/caso/${c.id}/a_venta><button class="g">Pasar a Clientes</button></form>`; }
-      else if (c.etapa === 'pedir_docs') { estado = '📄 Pedirles la documentación de los pasajeros'; boton = `<a class="btn p" href="/caso/${c.id}">Pedir documentación</a>`; }
-      else if (c.etapa === 'docs') { estado = '🗂️ Juntando los documentos de los pasajeros'; boton = `<a class="btn" href="/caso/${c.id}">Cargar documentos</a>`; }
-      else if (c.etapa === 'reservando') { estado = 'Reservando'; boton = `<a class="btn" href="/caso/${c.id}">Ver reservas</a>`; }
-      else if (c.etapa === 'saldo') { estado = `Falta el saldo${c.sale ? ' · viajan el ' + fecha(c.sale) : ''}`; boton = `<a class="btn g" href="/caso/${c.id}">Llegó el saldo</a>`; }
+      else if (c.fase === 'venta') { const falta = c.total - c.pagado, dd = c.sale ? Math.ceil((new Date(c.sale) - new Date(hoy)) / 864e5) : null, tarde = dd != null && dd <= 30;
+        estado = `Pagó ${dinero(Math.round(c.pagado), c.mon)} de ${dinero(Math.round(c.total), c.mon)} · <b style="color:${tarde ? '#B84A53' : 'inherit'}">falta ${dinero(Math.round(falta), c.mon)}</b>${dd != null ? ` · ${dd <= 0 ? 'ya viajaron' : 'viajan en ' + dd + ' día' + (dd > 1 ? 's' : '')}${tarde ? ' (tenía que estar pago 30 días antes)' : ''}` : ''}`;
+        boton = `<a class="btn g" href="/caso/${c.id}#pagos">Cargar pago</a>`; }
       else { estado = `Le mandamos la cotización hace ${dias(c.actualizado)} d y no contestó`; boton = `<a class="btn" href="/caso/${c.id}#chat">Hacer seguimiento</a>`; }
       return `<div class="it"><div class="top"><a href="/caso/${c.id}"><b>${esc(c.nombre)}</b></a>${c.total ? `<b style="font-size:13px">${usd(Math.round(c.total))}</b>` : ''}</div>
         <div>${destinos(c.dests) || `<span class=mut>${esc(c.destino || '')}</span>`}</div><div class="mut">${estado}</div><div class="acc">${boton}</div></div>`;
     };
     const colCob = cobrar.map(itCob).join('');
 
+    // ---- columna 4: reservar ----
+    const itRes = c => {
+      const estado = c.etapa === 'pedir_docs' ? '📄 Pedirles la documentación' : c.etapa === 'docs' ? '🗂️ Juntando los documentos de los pasajeros' : c.n_res && c.n_ok >= c.n_res ? '✓ Todo reservado: falta revisar el itinerario y la ficha de viaje' : `Reservadas ${c.n_ok} de ${c.n_res}`;
+      const pct = c.n_res ? Math.round(c.n_ok / c.n_res * 100) : 0, dd = c.sale ? Math.ceil((new Date(c.sale) - new Date(hoy)) / 864e5) : null;
+      return `<div class="it"><div class="top"><a href="/caso/${c.id}"><b>${esc(c.nombre)}</b></a>${dd != null ? `<span class="${dd <= 30 ? 't-rojo' : 't-ok'}">viajan en ${dd} d</span>` : ''}</div>
+        <div>${destinos(c.dests) || `<span class=mut>${esc(c.destino || '')}</span>`}</div><div class="mut">${estado}</div>
+        ${c.etapa === 'reservando' && c.n_res ? `<div style="height:6px;border-radius:9px;background:#F0E6E1;overflow:hidden"><div style="height:100%;width:${pct}%;background:#2F7A50"></div></div>` : ''}
+        <div class="acc"><a class="btn${c.etapa === 'reservando' ? ' p' : ''}" href="/caso/${c.id}${c.etapa === 'reservando' ? '#reservar' : ''}">${c.etapa === 'reservando' ? 'Seguir reservando' : c.etapa === 'docs' ? 'Ver documentos' : 'Pedir documentación'}</a></div></div>`;
+    };
+    const colRes = reservar.map(itRes).join('');
+
     const col = (id, color, titulo, items, total, vacio) => `<section class="col" id="${id}" style="--c:${color}"><h2>${titulo}<span class="num">${total}</span></h2>${items || `<div class="vacio">${vacio}</div>`}</section>`;
     const cols = `<div class="cols">
       ${col('contestar', '#B84A53', '💬 Contestar', colChats, chats.length, 'No hay chats esperando. ✓')}
       ${col('cotizar', '#2B5C7A', '✈️ Cotizar', colCot, cotizar.length, 'Nada para cotizar. ✓')}
-      ${col('cobrar', '#1E5A3A', '💰 Cobrar y seguir', colCob, cobrar.length, 'Nada pendiente de cobro. ✓')}</div>`;
+      ${col('cobrar', '#1E5A3A', '💰 Cobrar', colCob, cobrar.length, 'Nada pendiente de cobro. ✓')}
+      ${col('reservar', '#B7791F', '🧳 Reservar', colRes, reservar.length, 'Nada para reservar. ✓')}</div>`;
 
     // ---- abajo: recordatorios y próximas salidas ----
     const itAv = a => {
