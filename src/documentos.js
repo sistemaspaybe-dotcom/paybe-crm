@@ -74,12 +74,12 @@ async function leer(docId, { persona: forzada = null, desdeCRM = false } = {}) {
   await q('update documentos set tipo=$1, persona_id=$2, vence=$3, legible=$5 where id=$4', [tipo, persona?.id || null, fechaOk(r?.vencimiento), d.id, r?.legible === false ? false : true]);
   if (persona && d.caso_id && ['Pasaporte', 'DNI'].includes(tipo)) { if (desdeCRM) await require('./respuestas').chequearDocs(d.caso_id, { desdeCRM: true }); else require('./respuestas').revisarDocs(d.caso_id); } // ¿ya están los de todos?
   if (!d.caso_id) return r;
-  if (tipo === 'Comprobante' && !await require('./respuestas').comprobanteSena(d.caso_id, { monto: montoDe(r?.monto), moneda: r?.moneda }))
+  if (tipo === 'Comprobante' && !await require('./respuestas').comprobanteSena(d.caso_id, { monto: montoDe(r?.monto), moneda: r?.moneda }) && !await require('./respuestas').comprobantePago(d.caso_id, { monto: montoDe(r?.monto), moneda: r?.moneda, docId: d.id }))
     await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [d.caso_id, 'Llegó un comprobante de pago por el chat: revisalo y cargá el pago']);
   const datos = [r?.numero && 'n° ' + r.numero, r?.dni && tipo !== 'DNI' && 'DNI ' + r.dni, fechaOk(r?.nacimiento) && 'nació ' + r.nacimiento, fechaOk(r?.vencimiento) && 'vence ' + r.vencimiento, r?.pais_visa && 'visa de ' + r.pais_visa].filter(Boolean).join(', ');
   await anotar(d.caso_id, persona
     ? `La IA leyó ${tipo === 'DNI' ? 'el DNI' : tipo === 'Pasaporte' ? 'el pasaporte' : 'el documento (' + tipo.toLowerCase() + ')'} de ${nombre}${datos ? ': ' + datos : ''}. Quedó cargado en el pasajero.${r?.legible === false ? ' Ojo: no se lee del todo bien, revisalo.' : ''}`
-    : tipo === 'Comprobante' ? 'La IA ve un comprobante de pago en el chat: revisalo y cargá el pago.' : `La IA no ve un documento de un pasajero en el archivo (${tipo.toLowerCase()}). Quedó guardado en Documentos.`);
+    : tipo === 'Comprobante' ? 'La IA ve un comprobante de pago en el chat.' : `La IA no ve un documento de un pasajero en el archivo (${tipo.toLowerCase()}). Quedó guardado en Documentos.`);
   // vence antes de volver (o en menos de 6 meses después de la vuelta): aviso
   if (persona && tipo === 'Pasaporte' && fechaOk(r?.vencimiento)) {
     const c = await one('select vuelve, sale from casos where id=$1', [d.caso_id]);
