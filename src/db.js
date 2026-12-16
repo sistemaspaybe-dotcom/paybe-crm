@@ -137,6 +137,11 @@ alter table casos add column if not exists prop_vueltas int;
 alter table cotizaciones add column if not exists pax int;
 alter table pagos add column if not exists tipo_cambio numeric; -- pesos por dólar, cuando se paga en otra moneda que la del viaje
 alter table pagos add column if not exists nota text;
+alter table casos add column if not exists etapa_antes text;
+alter table vuelos add column if not exists checkin_en timestamptz;
+alter table vuelos add column if not exists checkin_por text;
+update casos set etapa='checkin', etapa_antes='previaje' where etapa='checkin_ida';
+update casos set etapa='checkin', etapa_antes='viaja' where etapa='checkin_vuelta';
 alter table reservas add column if not exists tipo text;
 alter table reservas add column if not exists dia int;
 alter table reservas add column if not exists hasta int;

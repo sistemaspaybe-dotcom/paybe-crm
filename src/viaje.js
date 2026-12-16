@@ -47,20 +47,22 @@ async function revisar() {
     v.apellidos = v.apellidos || await apellidos(v.caso_id);
     await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [v.caso_id, textoAlerta(v)]);
     await q('update vuelos set aviso_en=now() where id=$1', [v.id]);
-    const a = v.tramo === 'ida' && ['saldo', 'previaje'].includes(v.etapa) ? 'checkin_ida' : v.tramo === 'vuelta' && v.etapa === 'viaja' ? 'checkin_vuelta' : null;
-    if (a) await q(`update casos set etapa=$1, actualizado=now() where id=$2`, [a, v.caso_id]);
-    await anotar(v.caso_id, `Se abrió el check-in (${TRAMOS[v.tramo].toLowerCase()}): hay que hacerlo y mandarle las tarjetas.${a ? ' Pasa a ' + (a === 'checkin_ida' ? 'Check-in ida.' : 'Check-in vuelta.') : ''}`);
+    // un solo estado Check-in para todos los vuelos (ida, del medio y vuelta); se acuerda de dónde venía para volver
+    const pasa = ['saldo', 'previaje', 'viaja'].includes(v.etapa);
+    if (pasa) await q(`update casos set etapa='checkin', etapa_antes=$1, actualizado=now() where id=$2`, [v.etapa === 'saldo' ? 'previaje' : v.etapa, v.caso_id]);
+    await anotar(v.caso_id, `Se abrió el check-in (${TRAMOS[v.tramo].toLowerCase()}${v.localizador ? ', ' + v.localizador : ''}): 1) hacerlo, 2) mandarle las tarjetas.${pasa ? ' Pasa a Check-in.' : ''}`);
   }
-  // 2 · las fechas mueven las etapas: el día que salen, Viajando; pasada la vuelta, Volvieron
-  for (const c of await q(`select id from casos where fase='venta' and etapa in ('previaje','checkin_ida') and sale is not null and sale <= $1::date`, [hoyAR()])) {
+  // 2 · las fechas mueven las etapas: el día que salen, Viajando (si hay un check-in pendiente, sigue en Check-in y después vuelve a Viajando); pasada la vuelta, Volvieron
+  for (const c of await q(`select id from casos where fase='venta' and etapa='previaje' and sale is not null and sale <= $1::date`, [hoyAR()])) {
     await q(`update casos set etapa='viaja', actualizado=now() where id=$1`, [c.id]); await anotar(c.id, 'Salieron de viaje (por la fecha de salida). Pasa a Viajando.');
   }
-  for (const c of await q(`select id from casos where fase='venta' and etapa in ('viaja','checkin_vuelta') and vuelve is not null and vuelve < $1::date`, [hoyAR()])) {
-    await q(`update casos set etapa='fin', actualizado=now() where id=$1`, [c.id]); await anotar(c.id, 'Volvieron (por la fecha de vuelta). A los 3 días queda armada la encuesta.');
+  await q(`update casos set etapa_antes='viaja' where fase='venta' and etapa='checkin' and etapa_antes='previaje' and sale is not null and sale <= $1::date`, [hoyAR()]);
+  for (const c of await q(`select id from casos where fase='venta' and etapa in ('viaja','checkin') and vuelve is not null and vuelve < $1::date`, [hoyAR()])) {
+    await q(`update casos set etapa='fin', etapa_antes=null, actualizado=now() where id=$1`, [c.id]); await anotar(c.id, 'Volvieron (por la fecha de vuelta). A los 3 días queda armada la encuesta.');
   }
   // 3 · durante el viaje: el día 3-4 (en viajes largos, más o menos al 30%) queda armado el "¿cómo viene todo?"
   const viajando = await q(`select c.id, c.sale, c.vuelve, c.destino, p.nombre from casos c join personas p on p.id=c.persona_id
-    where c.fase='venta' and c.etapa in ('viaja','checkin_vuelta') and c.sale is not null and c.borrador is null
+    where c.fase='venta' and (c.etapa='viaja' or (c.etapa='checkin' and c.etapa_antes='viaja')) and c.sale is not null and c.borrador is null
       and not exists (select 1 from actividad a where a.caso_id=c.id and a.texto like '5.3%')`);
   for (const c of viajando) {
     const dias = c.vuelve ? Math.round((new Date(c.vuelve) - new Date(c.sale)) / 864e5) : 10;
@@ -83,6 +85,41 @@ async function revisar() {
     await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [c.id, 'Volvieron hace 3 días: mandarles la encuesta']);
     await anotar(c.id, '6.1 · Pasaron 3 días de la vuelta: quedó armada la encuesta.');
   }
+}
+
+// los check-ins abiertos y sin terminar (abrió según la aerolínea y no se mandaron las tarjetas)
+const PEND = `v.hecho_en is null and v.sale is not null and v.sale > now() - interval '12 hours' and now() >= v.sale - make_interval(hours => coalesce(v.horas, 48))`;
+const pendientes = casoId => q(`select v.* from vuelos v where v.caso_id=$1 and ${PEND} order by v.sale`, [casoId]);
+// si ya no queda ninguno pendiente, sale de Check-in y vuelve a donde estaba (Pre-viaje o Viajando)
+async function salirDeCheckin(casoId) {
+  const c = await one('select * from casos where id=$1', [casoId]);
+  if (!c || c.fase !== 'venta' || c.etapa !== 'checkin' || (await pendientes(casoId)).length) return false;
+  const a = c.sale && new Date(c.sale).toISOString().slice(0, 10) <= hoyAR() ? 'viaja' : (c.etapa_antes || 'previaje');
+  await q(`update casos set etapa=$1, etapa_antes=null, actualizado=now() where id=$2`, [a, casoId]);
+  await anotar(casoId, `No quedan check-ins pendientes. Vuelve a ${a === 'viaja' ? 'Viajando' : 'Pre-viaje'}.`);
+  return true;
+}
+// el próximo check-in que se va a abrir (para mostrarlo en Pre-viaje / Viajando)
+async function proximo(casoId) {
+  const v = await one(`select * from vuelos where caso_id=$1 and hecho_en is null and sale is not null and sale > now() order by sale limit 1`, [casoId]);
+  return v ? { ...v, abre: abre(v) } : null;
+}
+// Próximo paso en el estado Check-in: por cada vuelo abierto, 1) hacer el check-in, 2) mandarle las tarjetas
+async function pasosCheckin(c, chat) {
+  const vs = await pendientes(c.id); if (!vs.length) return '';
+  const docs = await q('select id, vuelo_id, nombre from documentos where vuelo_id = any($1::int[]) order by id', [vs.map(v => v.id)]);
+  const M = await reglas.mensajes(), ap = await apellidos(c.id), wa = String(c.whatsapp || '').replace(/\D/g, '');
+  const paso = (n, tit, hecho, activo, cuerpo) => `<div style="display:flex;gap:10px;margin-top:10px;opacity:${activo || hecho ? 1 : .5}"><div style="flex:none;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:13px;background:${hecho ? 'var(--verde)' : activo ? 'var(--azul)' : '#E1E5EA'};color:${hecho || activo ? '#fff' : '#4A5A66'}">${hecho ? '✓' : n}</div><div style="flex:1"><b>${tit}</b>${cuerpo}</div></div>`;
+  return vs.map(v => {
+    const tj = docs.filter(d => d.vuelo_id === v.id), info = aerolineaDe(v.aerolinea), hecho1 = !!v.checkin_en;
+    const clave = v.tramo === 'ida' ? 'checkin_ida' : v.tramo === 'vuelta' ? 'checkin_vuelta' : 'checkin_tramo';
+    const texto = reglas.completar(M[clave], { nombre: reglas.primerNombre(c.nombre), destino: c.destino || 'el viaje', falta: falta(v.sale), tramo: [v.aerolinea, v.numero].filter(Boolean).join(' ') || TRAMOS[v.tramo].toLowerCase(), link: `${base()}/t/${v.token}` });
+    const subir = `<form method=post action="/vuelo/${v.id}/tarjeta?volver=caso" class=row style="gap:6px;flex-wrap:wrap;margin-top:6px"><input type=file accept="application/pdf,image/*" multiple style="max-width:240px" onchange="const fs=[...this.files],fm=this.form;if(!fs.length)return;if(fs.some(f=>f.size>10e6)){alert('Algún archivo pesa más de 10 MB');this.value='';return}Promise.all(fs.map(f=>new Promise(r=>{const x=new FileReader();x.onload=()=>r({n:f.name,t:f.type||'application/octet-stream',b:String(x.result).split(',')[1]});x.readAsDataURL(f)}))).then(a=>{fm.archivos.value=JSON.stringify(a);fm.submit()})"><input type=hidden name=archivos><span class=mut style="font-size:13px">Subí las tarjetas de embarque</span></form>${tj.length ? `<div class=row style="gap:6px;margin-top:6px;flex-wrap:wrap">${tj.map(d => `<a class="chip ve" target=_blank rel=noopener href="/documento/${d.id}">🎫 ${esc(d.nombre)}</a>`).join('')}</div>` : ''}`;
+    const p1 = `<div style="font-size:14px;margin-top:4px;line-height:1.6">${info ? `🌐 ${esc(info.web)}<br>` : ''}Pasajeros: <b>${esc(v.apellidos || ap || '—')}</b> · Localizador: <b style="letter-spacing:1px">${esc(v.localizador || '—')}</b></div>${hecho1 ? `<div class=mut style="font-size:13px">Hecho por ${esc(v.checkin_por || 'el equipo')} · ${cuando(v.checkin_en)}</div>${subir}` : `${subir}<form method=post action=/vuelo/${v.id}/checkin style="margin-top:8px"><button class=p${tj.length ? '' : ` onclick="return confirm('Todavía no subiste las tarjetas de embarque. ¿Marcar igual?')"`}>✓ Listo, hice el check-in</button></form>`}`;
+    const p2 = hecho1 ? `<form method=post action="/vuelo/${v.id}/hecho?volver=caso" style="margin-top:6px"><textarea name=texto id=msg_v${v.id} rows=4>${esc(texto)}</textarea><div class=row style="gap:8px;margin-top:6px;flex-wrap:wrap">${chat?.puede ? `<button class=p name=enviar value=1>Mandar por ${chat.nombre}</button>` : ''}${wa ? `<a class=btn target=_blank rel=noopener href="#" onclick="this.href='https://wa.me/${wa}?text='+encodeURIComponent(document.getElementById('msg_v${v.id}').value)">Abrir WhatsApp ↗</a>` : ''}<button type=button onclick="navigator.clipboard.writeText(document.getElementById('msg_v${v.id}').value);this.textContent='Copiado ✓'">Copiar</button><button class="${chat?.puede ? '' : 'p'}">Ya se lo mandé ✓</button></div></form>` : '<div class=mut style="font-size:13px">Primero hacé el check-in.</div>';
+    return `<div style="border:1px solid #F0E6E1;border-radius:12px;padding:12px;margin-top:10px"><div class=row style="justify-content:space-between;gap:8px;flex-wrap:wrap"><b>✈️ ${TRAMOS[v.tramo]} · ${esc([v.aerolinea, v.numero].filter(Boolean).join(' ') || 'aerolínea sin cargar')}</b><span class=mut style="font-size:13px">sale ${cuando(v.sale)}</span></div>
+      ${paso(1, 'Hacer el check-in', hecho1, !hecho1, p1)}${paso(2, 'Mandarle las tarjetas al cliente', false, hecho1, p2)}</div>`;
+  }).join('');
 }
 
 // la tarjeta de vuelos en la ficha de la venta
@@ -191,18 +228,25 @@ function rutas(app, { wrap, log }) {
     let fs = []; try { fs = JSON.parse(req.body.archivos || '[]'); } catch {}
     for (const f of fs.slice(0, 12)) if (f?.b) await q('insert into documentos(caso_id,vuelo_id,tipo,nombre,mime,datos) values($1,$2,$3,$4,$5,$6)', [v.caso_id, v.id, 'Tarjeta de embarque', String(f.n || 'tarjeta').slice(0, 200), String(f.t || 'application/octet-stream').slice(0, 100), Buffer.from(String(f.b), 'base64')]);
     if (fs.length) await log(v.caso_id, req.session.quien, `Se subieron ${fs.length} tarjeta${fs.length > 1 ? 's' : ''} de embarque (${TRAMOS[v.tramo].toLowerCase()}).`);
-    res.redirect(`/vuelo/${v.id}`);
+    res.redirect(req.query.volver === 'caso' ? `/caso/${v.caso_id}` : `/vuelo/${v.id}`);
+  }));
+  app.post('/vuelo/:id/checkin', wrap(async (req, res) => {
+    const v = await one('select * from vuelos where id=$1', [req.params.id]); if (!v) return res.status(404).send('No existe');
+    await q('update vuelos set checkin_en=now(), checkin_por=$1 where id=$2', [req.session.quien, v.id]);
+    await log(v.caso_id, req.session.quien, `Hizo el check-in (${TRAMOS[v.tramo].toLowerCase()}${v.localizador ? ', ' + v.localizador : ''}). Falta mandarle las tarjetas.`);
+    res.redirect(`/caso/${v.caso_id}`);
   }));
   app.post('/vuelo/:id/hecho', wrap(async (req, res) => {
     const v = await one('select * from vuelos where id=$1', [req.params.id]); if (!v) return res.status(404).send('No existe');
     if (req.body.enviar) {
       try { const por = await canales.enviar(v.caso_id, String(req.body.texto || '').trim()); await log(v.caso_id, req.session.quien, `Se le mandaron las tarjetas de embarque por ${por}.`); }
-      catch (e) { await log(v.caso_id, 'CRM', 'No se pudieron mandar las tarjetas: ' + e.message); return res.redirect(`/vuelo/${v.id}`); }
+      catch (e) { await log(v.caso_id, 'CRM', 'No se pudieron mandar las tarjetas: ' + e.message); return res.redirect(req.query.volver === 'caso' ? `/caso/${v.caso_id}` : `/vuelo/${v.id}`); }
     }
-    await q('update vuelos set hecho_en=now(), hecho_por=$1 where id=$2', [req.session.quien, v.id]);
+    await q('update vuelos set hecho_en=now(), hecho_por=$1, checkin_en=coalesce(checkin_en, now()), checkin_por=coalesce(checkin_por, $1) where id=$2', [req.session.quien, v.id]);
     await q(`update avisos set hecho=true where caso_id=$1 and not hecho and texto like '✈️ Check-in%' and texto like $2`, [v.caso_id, `%${v.localizador || ''}%`]);
-    await log(v.caso_id, req.session.quien, `Check-in hecho (${TRAMOS[v.tramo].toLowerCase()}${v.localizador ? ', ' + v.localizador : ''}).`);
-    res.redirect(`/vuelo/${v.id}`);
+    await log(v.caso_id, req.session.quien, `Check-in terminado: se le mandaron las tarjetas (${TRAMOS[v.tramo].toLowerCase()}${v.localizador ? ', ' + v.localizador : ''}).`);
+    await salirDeCheckin(v.caso_id);
+    res.redirect(req.query.volver === 'caso' ? `/caso/${v.caso_id}` : `/vuelo/${v.id}`);
   }));
 }
 
@@ -247,4 +291,4 @@ async function gracias(c) {
     : `<h1>¡Gracias, ${esc(reglas.primerNombre(c.nombre))}!</h1><p>${esc(M.encuesta_mala)}</p>`);
 }
 
-module.exports = { vuelosDeCotizacion, lista, aerolineaDe, revisar, tarjeta, bloqueInicio, rutas, publica, TRAMOS };
+module.exports = { vuelosDeCotizacion, lista, aerolineaDe, revisar, tarjeta, bloqueInicio, rutas, publica, TRAMOS, pasosCheckin, salirDeCheckin, proximo, cuando };

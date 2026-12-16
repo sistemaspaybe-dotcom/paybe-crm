@@ -137,7 +137,7 @@ module.exports = function (app, { wrap, page, log, hace }) {
       le_intereso: 'Dijo que sí: hay que mandarle los datos para la seña.', falta_sena: 'Se le mandaron los datos y falta que pague la seña.', sena_pagada: 'Pagó la seña: pasar a Clientes.',
       pedir_docs: 'Pasó a Clientes: hay que pedirles los datos y la documentación de cada pasajero (un solo mensaje con todo).',
       docs: 'Se les pidió la documentación: cargá cada pasajero y subí sus documentos a medida que llegan.',
-      reservando: 'Con los documentos listos, hay que reservar todo lo incluido (aéreos, hoteles, traslados) y anotar cada código.', saldo: 'Paga el saldo en una o varias cuotas (hasta 30 días antes de salir). Cuando completa el total, pasa a Pre-viaje.', previaje: 'Todo pago: cargá los vuelos (con localizador) para que avise cuándo hacer cada check-in.', checkin_ida: 'Se abrió el check-in de ida: hacelo y mandale las tarjetas de embarque.', viaja: 'Están de viaje. El día 3-4 queda armado el mensaje para preguntarles cómo va.', checkin_vuelta: 'Se abrió el check-in de vuelta: hacelo y mandale las tarjetas.', fin: 'Volvieron: a los 3 días queda armada la encuesta.',
+      reservando: 'Con los documentos listos, hay que reservar todo lo incluido (aéreos, hoteles, traslados) y anotar cada código.', saldo: 'Paga el saldo en una o varias cuotas (hasta 30 días antes de salir). Cuando completa el total, pasa a Pre-viaje.', previaje: 'Todo pago: se le manda la documentación de viaje. Cuando se abre cada check-in (según la aerolínea), pasa sola a Check-in.', checkin: 'Se abrió un check-in (ida, del medio o vuelta, según la aerolínea): 1) hacelo, 2) mandale las tarjetas. Cuando no queda ninguno pendiente, vuelve sola a donde estaba.', viaja: 'Están de viaje. El día 3-4 queda armado el mensaje para preguntarles cómo va.', fin: 'Volvieron: a los 3 días queda armada la encuesta.',
     };
     const extraEtapa = k => {
       const li = xs => xs.length ? `<ul style="margin:8px 0 0;padding-left:18px">${xs.join('')}</ul>` : '';
@@ -485,6 +485,16 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
         <div class="row">${acc}</div>${faltanDocs ? '<p class=mut style="margin-top:6px;font-size:13px">Podés pasar igual a Reservando si ya tenés lo necesario para reservar.</p>' : ''}</div>`;
     } else if (c.fase === 'venta' && c.etapa === 'reservando') {
       proximo = require('./reservas').tarjeta(c, reservas, cots.find(x => x.estado === 'aceptada'), pasajeros, acc, req.query.paso, await q('select * from pnrs where caso_id=$1 order by id', [c.id]), await q('select * from vuelos where caso_id=$1 order by sale nulls last, id', [c.id]), await q(`select * from catalogo where tipo='Hotel'`), await (async () => { const F = require('./ficha'), d = await F.datos(c.id); return d && { f: d.f, faltan: F.faltantes(d) }; })());
+    } else if (c.fase === 'venta' && c.etapa === 'checkin') {
+      const V = require('./viaje'), pasos = await V.pasosCheckin(c, chat);
+      proximo = `<div class="card" style="border:2px solid #B84A53"><div class="row" style="justify-content:space-between"><h2 style="margin:0">👉 Próximo paso: check-in</h2><span class="chip" style="background:#B84A53;color:#fff">Check-in</span></div>
+        <p class=mut style="margin:6px 0 0;font-size:13px">Se abrió según la aerolínea. Hacé el check-in y mandale las tarjetas: cuando no queda ninguno pendiente, vuelve sola a ${c.etapa_antes === 'viaja' ? 'Viajando' : 'Pre-viaje'}.</p>
+        ${pasos || '<p style="margin-top:8px">No hay check-ins abiertos.</p>'}</div>`;
+    } else if (c.fase === 'venta' && (c.etapa === 'viaja' || (c.etapa === 'previaje' && c.ficha?.enviada))) {
+      const V = require('./viaje'), px = await V.proximo(c.id);
+      const sig = px ? `<div class=aviso style="display:block;margin:8px 0">✈️ <b>Próximo check-in:</b> ${esc(V.TRAMOS[px.tramo].toLowerCase())} · ${esc([px.aerolinea, px.numero].filter(Boolean).join(' ') || 'aerolínea sin cargar')} · abre <b>${V.cuando(px.abre)}</b> (${px.horas || 48} h antes, según la aerolínea). Ese día te aparece en Inicio y pasa sola a Check-in.</div>` : '';
+      proximo = `<div class="card" style="border:2px solid var(--verde)"><div class="row" style="justify-content:space-between"><h2 style="margin:0">👉 ${c.etapa === 'viaja' ? 'Están de viaje' : 'Próximo paso: el check-in'}</h2><span class="chip ve">${c.etapa === 'viaja' ? 'Viajando' : 'Pre-viaje'}</span></div>
+        ${c.etapa === 'previaje' ? '<p style="margin:8px 0 0">✓ Ya tiene la documentación de viaje.</p>' : '<p style="margin:8px 0 0">El día 3-4 del viaje queda armado el mensaje para preguntarles cómo va.</p>'}${sig}<div class="row">${acc}</div></div>`;
     } else if (c.fase === 'venta' && (c.etapa === 'saldo' || (c.etapa === 'previaje' && !c.ficha?.enviada))) {
       // saldo: que termine de pagar. Pre-viaje: se le manda la ficha de viaje (vouchers) por el CRM
       const kV = cots.find(x => x.estado === 'aceptada'), mon = kV?.moneda || 'USD', nV = kV?.pax || 1, total = kV?.precio_pp ? Math.round(kV.precio_pp * nV) : null;

@@ -3,7 +3,7 @@
 const FASES = {
   lead: { nombre: 'Lead', etapas: { nuevo: 'Nuevo', preguntando: 'Preguntando', aguardando: 'Aguardando datos', confirmando: 'Confirmando', para_cotizar: 'Para cotizar', cotizando: 'Cotizando', esperando: 'Esperando respuesta', recotizar: 'Recotizar' } },
   oportunidad: { nombre: 'Oportunidad', etapas: { le_intereso: 'Le interesó', falta_sena: 'Falta la seña', sena_pagada: 'Seña pagada' } },
-  venta: { nombre: 'Cliente', etapas: { pedir_docs: 'Pedir documentación', docs: 'Junta de documentos', reservando: 'Reservando', saldo: 'Saldo', previaje: 'Pre-viaje', checkin_ida: 'Check-in ida', viaja: 'Viajando', checkin_vuelta: 'Check-in vuelta', fin: 'Volvieron' } },
+  venta: { nombre: 'Cliente', etapas: { pedir_docs: 'Pedir documentación', docs: 'Junta de documentos', reservando: 'Reservando', saldo: 'Saldo', previaje: 'Pre-viaje', checkin: 'Check-in', viaja: 'Viajando', fin: 'Volvieron' } },
   baja: { nombre: 'Perdido', etapas: { baja: 'Perdido' } },
 };
 // acciones de un toque: clave -> { desde, a:[fase,etapa], label, log, pago?, aviso? }
@@ -15,8 +15,8 @@ const ACCIONES = {
   docs_ok: { desde: 'venta.docs', a: ['venta', 'reservando'], label: 'Están todos los documentos → Reservando', log: 'Documentación completa. Pasa a Reservando.' },
   reservado: { desde: 'venta.reservando', a: ['venta', 'saldo'], label: 'Ya reservé todo → Saldo', log: 'Todo reservado. Pasa a Saldo.', aviso: [5, 'Recordar el saldo'] },
   saldo: { desde: 'venta.saldo', a: ['venta', 'previaje'], label: 'Llegó el saldo', log: 'Llegó el saldo. Pasa a Pre-viaje.', pago: 'Saldo' },
-  salio: { desde: ['venta.previaje', 'venta.checkin_ida'], a: ['venta', 'viaja'], label: 'Salieron de viaje', log: 'Están viajando.' },
-  volvio: { desde: ['venta.viaja', 'venta.checkin_vuelta'], a: ['venta', 'fin'], label: 'Volvieron', log: 'Volvieron. A los 3 días queda armada la encuesta.' },
+  salio: { desde: ['venta.previaje', 'venta.checkin'], a: ['venta', 'viaja'], label: 'Salieron de viaje', log: 'Están viajando.' },
+  volvio: { desde: ['venta.viaja', 'venta.checkin'], a: ['venta', 'fin'], label: 'Volvieron', log: 'Volvieron. A los 3 días queda armada la encuesta.' },
 };
 // formas de pago (24/11). Transferencia y depósito piden el comprobante
 const MEDIOS = ['Transferencia', 'Depósito', 'Efectivo en la agencia'];
