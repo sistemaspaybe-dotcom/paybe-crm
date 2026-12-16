@@ -300,7 +300,7 @@ async function alCatalogo(r, k) {
   const pt = String(r.servicio || '').split(' · ').slice(1).filter(x => !/^d[ií]as? \d|^\d+ noches?$/.test(x));
   let nombre, ciudad, agencia = (/\(([^)]+)\)/.exec(r.proveedor || '') || [])[1] || null;
   if (r.nombre) { nombre = r.nombre; ciudad = resto || (base === 'Asistencia' ? null : pt[0]) || null; }
-  else if (resto) { nombre = pt.find(x => !/★/.test(x)) || sinAgencia(r.proveedor); ciudad = resto; agencia = agencia || (pt.length ? sinAgencia(r.proveedor) : null); } // formato viejo: "Hotel Florencia · nombre", proveedor = agencia
+  else if (resto) { nombre = pt.find(x => !/★/.test(x)); if (!nombre) return; ciudad = resto; agencia = agencia || (pt.length ? sinAgencia(r.proveedor) : null); } // formato viejo: "Hotel Florencia · nombre", proveedor = agencia
   else { nombre = sinAgencia(r.proveedor) || pt.join(' · '); ciudad = base === 'Asistencia' ? null : pt[0] || null; }
   if (!nombre || nombre.length < 3) return;
   const categoria = pt.find(x => /★/.test(x)) || null, pax = Math.max(1, +k?.pax || 1), n = base === 'Hotel' ? noches(r.f1, r.f2) : 0;
@@ -314,10 +314,10 @@ async function alCatalogo(r, k) {
 
 function rutas(app, { wrap, log, page }) {
   setTimeout(async () => { try {
-    if (await one("select 1 from ajustes where clave='catalogo_v2'")) return;
+    if (await one("select 1 from ajustes where clave='catalogo_v3'")) return;
     await q('delete from catalogo');
     for (const r of await q(`select * from reservas where estado='confirmada'`)) await alCatalogo(r, await one(`select * from cotizaciones where caso_id=$1 and estado='aceptada' order by id desc limit 1`, [r.caso_id]));
-    await q("insert into ajustes(clave,valor) values('catalogo_v2','1') on conflict do nothing");
+    await q("insert into ajustes(clave,valor) values('catalogo_v3','1') on conflict do nothing");
   } catch (e) { console.error('catálogo inicial', e.message); } }, 5000);
   app.get('/catalogo', wrap(async (req, res) => {
     const b = String(req.query.q || '').trim(), t = String(req.query.tipo || '');
