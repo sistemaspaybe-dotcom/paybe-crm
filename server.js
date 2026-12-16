@@ -321,6 +321,7 @@ app.post('/reserva/:id/toggle', wrap(async (req, res) => {
 require('./src/viaje').rutas(app, { wrap, log });
 require('./src/reservas').rutas(app, { wrap, log, page });
 require('./src/ficha').rutas(app, { wrap, log });
+require('./src/canva').rutas(app, { wrap, log });
 require('./src/rutas')(app, { wrap, page, log, hace });
 require('./src/grupos')(app, { wrap, page, log });
 // acciones de etapa
