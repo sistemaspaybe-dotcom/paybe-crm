@@ -189,15 +189,23 @@ async function lista(c) {
     <div class=dlist>${vs.map(v => { const [t, k] = est(v); return `<a href="/vuelo/${v.id}"><span><b>${TRAMOS[v.tramo]}</b> · ${esc([v.aerolinea, v.numero].filter(Boolean).join(' ') || 'aerolínea sin cargar')}<div class=mut style="font-size:12px">${v.sale ? 'sale ' + cuando(v.sale) : 'sin fecha'}${v.localizador ? ' · ' + esc(v.localizador) : ''}</div></span><span class="chip ${k}" style="font-size:11px;white-space:nowrap">${t}</span></a>`; }).join('') || '<p class=mut style="margin-top:8px">Todavía no hay vuelos.</p>'}</div></div>`;
 }
 
-// en Inicio, arriba de todo: los check-in que hay que hacer
+// en Inicio, arriba de todo y en rojo: los check-in que hay que hacer (no se pueden pasar) y los que abren en los próximos 3 días
 async function bloqueInicio() {
-  const vs = await q(`select v.*, p.nombre from vuelos v join casos c on c.id=v.caso_id join personas p on p.id=c.persona_id
+  const vs = await q(`select v.*, p.nombre, v.sale - make_interval(hours => coalesce(v.horas, 48)) abre from vuelos v join casos c on c.id=v.caso_id join personas p on p.id=c.persona_id
     where v.hecho_en is null and v.sale is not null and c.fase='venta' and v.sale > now() - interval '12 hours'
-      and now() >= v.sale - make_interval(hours => coalesce(v.horas, 48)) order by v.sale`);
-  if (!vs.length) return '';
+      and now() + interval '3 days' >= v.sale - make_interval(hours => coalesce(v.horas, 48)) order by abre`);
+  if (!vs.length) return '<div id=checkins></div>';
   for (const v of vs) v.apellidos = v.apellidos || await apellidos(v.caso_id);
-  return `<div class="card" style="border:3px solid #B84A53;background:#FFF5F4"><h2 style="margin:0;color:#B84A53">✈️ Check-in para hacer · ${vs.length}</h2>
-    ${vs.map(v => `<a href="/vuelo/${v.id}" style="display:block;text-decoration:none;color:inherit;padding:10px 0;border-top:1px solid #F3D9D6;margin-top:8px"><b style="font-size:17px">${esc(v.apellidos)}</b> · localizador <b style="font-size:17px;letter-spacing:1px">${esc(v.localizador || '—')}</b> · <b>${esc([v.aerolinea, v.numero].filter(Boolean).join(' ') || 'aerolínea sin cargar')}</b><div class=mut>${TRAMOS[v.tramo]} · sale ${cuando(v.sale)} · ${esc(v.nombre)}</div></a>`).join('')}</div>`;
+  const ya = vs.filter(v => new Date(v.abre) <= new Date()), prox = vs.filter(v => new Date(v.abre) > new Date());
+  const fila = (v, abierto) => {
+    const paso = !abierto ? `<span class=chip>Abre ${cuando(v.abre)}</span>` : v.checkin_en ? '<span class="chip op">1 ✓ · falta mandarle las tarjetas</span>' : '<span class="chip" style="background:#B84A53;color:#fff">⚠️ Hacer el check-in</span>';
+    return `<a href="/caso/${v.caso_id}" style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;text-decoration:none;color:inherit;padding:10px 0;border-top:1px solid ${abierto ? '#F3D9D6' : '#EDE6E2'};margin-top:8px">
+      <span><b style="font-size:17px">${esc(v.apellidos)}</b> · localizador <b style="font-size:17px;letter-spacing:1px">${esc(v.localizador || '—')}</b> · <b>${esc([v.aerolinea, v.numero].filter(Boolean).join(' ') || 'aerolínea sin cargar')}</b>
+      <div class=mut>${TRAMOS[v.tramo]} · sale ${cuando(v.sale)} · ${esc(v.nombre)}${abierto ? ` · <b style="color:#B84A53">el vuelo sale en ${falta(v.sale)}</b>` : ''}</div></span>${paso}</a>`;
+  };
+  return `<div id=checkins>${ya.length ? `<div class="card" style="border:3px solid #B84A53;background:#FFF5F4"><h2 style="margin:0;color:#B84A53">✈️ Check-in para hacer ya · ${ya.length}</h2>
+    <p class=mut style="margin:4px 0 0;font-size:13px">No se puede pasar: 1) hacer el check-in, 2) mandarle las tarjetas al cliente. Se va de acá cuando se las mandaste.</p>${ya.map(v => fila(v, true)).join('')}</div>` : ''}
+    ${prox.length ? `<div class="card" style="border:2px solid #E3A23B;background:#FFFAF0"><h2 style="margin:0">🕒 Check-ins que abren en los próximos 3 días · ${prox.length}</h2>${prox.map(v => fila(v, false)).join('')}</div>` : ''}</div>`;
 }
 
 function rutas(app, { wrap, log }) {
