@@ -490,7 +490,14 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
         : !F.lista ? `<div class=aviso style="margin:8px 0">Primero revisá la ficha y marcala como lista en <a href="/caso/${c.id}?paso=ficha#reservar">Reservando › Ficha de viaje</a>.</div>`
         : `<form method=post action=/caso/${c.id}/ficha/enviar><textarea name=texto rows=4>${esc(msg)}</textarea><div class=row style="margin-top:8px;gap:8px;flex-wrap:wrap">${chat?.puede ? `<button class=p name=enviar value=1>Mandar por ${esc(chat.nombre)}</button>` : ''}<button type=button onclick="navigator.clipboard.writeText(this.form.texto.value);this.textContent='✓ Copiado'">Copiar mensaje</button><button${chat?.puede ? '' : ' class=p'}>Ya se la mandé</button><a class=btn href="/caso/${c.id}/ficha" target=_blank>👁 Ver la ficha</a></div></form>`;
       proximo = `<div class="card" style="border:2px solid var(--verde)"><div class="row" style="justify-content:space-between"><h2 style="margin:0">👉 Próximo paso: ${pago ? 'mandarle la documentación de viaje' : 'que termine de pagar'}</h2><span class="chip ${pago ? 've' : 'op'}">${pago ? 'Pre-viaje' : falta != null && falta >= 1 ? 'Falta ' + dinero(falta, mon) : 'Saldo'}</span></div>
-        ${pago ? enviar : `<p style="margin:8px 0">${falta != null && falta < 1 ? 'Ya pagó todo: marcá que llegó el saldo y pasa a Pre-viaje.' : 'Si manda el comprobante por WhatsApp o Instagram, se carga solo (y si completa el total, pasa a Pre-viaje). Si no, cargalo acá.'} La documentación de viaje${F.lista ? ' ya está lista y' : ''} se le manda por el CRM en Pre-viaje.</p><div class="row">${acc}</div>`}</div>`;
+        ${pago ? enviar : (() => {
+          const tot = pagos.reduce((a, p) => a + enMon(p), 0), pct = total ? Math.min(100, Math.round(tot / total * 100)) : 0;
+          const lista = pagos.length ? `<div style="margin:8px 0;font-size:14px">${pagos.map(p => `<div class=row style="justify-content:space-between;border-bottom:1px solid #F0E6E1;padding:4px 0"><span>${esc(p.que)} · ${fecha(p.fecha)}</span><b>${dinero(Number(p.monto) || 0, p.moneda || 'USD')}</b></div>`).join('')}</div>` : '';
+          const barra = total ? `<div style="height:8px;border-radius:99px;background:#F0E6E1;overflow:hidden;margin:6px 0"><div style="height:100%;width:${pct}%;background:var(--verde)"></div></div><div class=mut style="font-size:13px">Pagó ${dinero(tot, mon)} de ${dinero(total, mon)} (${pct}%)</div>` : '';
+          const form = falta != null && falta < 1 ? `<div class="row">${acc}</div>`
+            : `<form method=post action=/caso/${c.id}/pago class=row style="gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px"><input type=hidden name=que value=Pago><input name=monto placeholder="Monto de la cuota" inputmode=decimal style="width:150px" required><select name=moneda style="width:90px"><option value=USD${mon === 'USD' ? ' selected' : ''}>USD</option><option value=ARS${mon === 'ARS' ? ' selected' : ''}>ARS</option></select><input name=tipo_cambio placeholder="Tipo de cambio (si es en otra moneda)" inputmode=decimal style="width:230px"><select name=medio style="width:190px">${MEDIOS.map(m => `<option>${m}</option>`).join('')}</select>${campoArchivo()}<button class=g>Cargar pago</button></form>`;
+          return `${barra}${lista}<p class=mut style="margin:8px 0;font-size:13px">El saldo puede ir en cuotas. Cada comprobante que manda por WhatsApp o Instagram se carga solo; si no, cargalo acá. Cuando completa el total, pasa solo a Pre-viaje y ahí se le manda la documentación de viaje.</p>${form}`;
+        })()}</div>`;
     } else if (acc) {
       proximo = `<div class="card" style="border:2px solid var(--verde)"><h2 style="margin:0">👉 Próximo paso</h2><p style="margin:6px 0 10px">${esc(GUIA[c.etapa] || '')}</p><div class="row">${acc}</div></div>`;
     }
@@ -1191,6 +1198,7 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
       await log(c.id, req.session.quien, 'Llegó la seña: pasa a Seña pagada.');
       await require('./respuestas').senaRecibida(c.id, req.session.quien);
     }
+    if (cc.fase === 'venta' && cc.etapa === 'saldo') await require('./respuestas').saldoCompleto(c.id, req.session.quien, pago.id);
     res.redirect('/caso/' + c.id + '#pagos');
   }));
   app.post('/pago/:id/editar', wrap(async (req, res) => {
