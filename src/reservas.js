@@ -312,12 +312,26 @@ async function alCatalogo(r, k) {
     [base, nombre, ciudad, categoria, agencia, /^https?:\/\/\S+$/.test(r.link || '') ? r.link : null, r.costo, k?.moneda || 'USD', unidad, cu, r.nota || null, r.caso_id]);
 }
 
+async function aereosAlCatalogo(d, casoId) {
+    for (const t of d.tramos) {
+    const tk = d.tickets.filter(x => x.segs.includes(t.seg) && x.monto != null), pp = tk.length ? Math.round(tk.reduce((a, x) => a + x.monto / Math.max(1, x.segs.length), 0) / tk.length * 100) / 100 : null;
+    await q(`insert into catalogo(tipo, nombre, ciudad, categoria, proveedor, costo, moneda, unidad, costo_unidad, nota, ultimo_caso) values('Aéreo',$1,$2,$3,'Amadeus',$4,$5,'pasaje',$4,$6,$7)
+      on conflict (lower(tipo), lower(nombre), lower(coalesce(ciudad,''))) do update set costo=coalesce(excluded.costo, catalogo.costo), costo_unidad=coalesce(excluded.costo_unidad, catalogo.costo_unidad), nota=excluded.nota, veces=catalogo.veces + 1, ultimo_caso=excluded.ultimo_caso, actualizado=now()`,
+      [`${AER[t.aerolinea] || t.aerolinea} ${t.vuelo}`, `${t.desde} → ${t.hasta}`, `clase ${t.clase}`, pp, d.moneda, `Sale ${t.sale || ''}, llega ${t.llega || ''} · tarifa de ${fl(t.fecha)}`, casoId]);
+  }
+}
+
 function rutas(app, { wrap, log, page }) {
   setTimeout(async () => { try {
     if (await one("select 1 from ajustes where clave='catalogo_v3'")) return;
     await q('delete from catalogo');
     for (const r of await q(`select * from reservas where estado='confirmada'`)) await alCatalogo(r, await one(`select * from cotizaciones where caso_id=$1 and estado='aceptada' order by id desc limit 1`, [r.caso_id]));
     await q("insert into ajustes(clave,valor) values('catalogo_v3','1') on conflict do nothing");
+  } catch (e) { console.error('catálogo inicial', e.message); } }, 5000);
+  setTimeout(async () => { try {
+    if (await one("select 1 from ajustes where clave='catalogo_aereos'")) return;
+    for (const x of await q('select * from pnrs order by id')) if (x.data) await aereosAlCatalogo(x.data, x.caso_id);
+    await q("insert into ajustes(clave,valor) values('catalogo_aereos','1') on conflict do nothing");
   } catch (e) { console.error('catálogo inicial', e.message); } }, 5000);
   app.get('/catalogo', wrap(async (req, res) => {
     const b = String(req.query.q || '').trim(), t = String(req.query.tipo || '');
@@ -408,12 +422,7 @@ function rutas(app, { wrap, log, page }) {
     }
     d.avisos.push(...await sincronizarCheckins(c.id, d));
     await q('update pnrs set data=$2 where id=$1', [x.id, JSON.stringify(d)]);
-    for (const t of d.tramos) {
-      const tk = d.tickets.filter(x => x.segs.includes(t.seg) && x.monto != null), pp = tk.length ? Math.round(tk.reduce((a, x) => a + x.monto / Math.max(1, x.segs.length), 0) / tk.length * 100) / 100 : null;
-      await q(`insert into catalogo(tipo, nombre, ciudad, categoria, proveedor, costo, moneda, unidad, costo_unidad, nota, ultimo_caso) values('Aéreo',$1,$2,$3,'Amadeus',$4,$5,'pasaje',$4,$6,$7)
-        on conflict (lower(tipo), lower(nombre), lower(coalesce(ciudad,''))) do update set costo=coalesce(excluded.costo, catalogo.costo), costo_unidad=coalesce(excluded.costo_unidad, catalogo.costo_unidad), nota=excluded.nota, veces=catalogo.veces + 1, ultimo_caso=excluded.ultimo_caso, actualizado=now()`,
-        [`${AER[t.aerolinea] || t.aerolinea} ${t.vuelo}`, `${t.desde} → ${t.hasta}`, `clase ${t.clase}`, pp, d.moneda, `Sale ${t.sale || ''}, llega ${t.llega || ''} · tarifa de ${fl(t.fecha)}`, c.id]);
-    }
+    await aereosAlCatalogo(d, c.id);
     await log(c.id, req.session.quien, `Cargó la reserva de Amadeus ${d.localizador || ''}: ${d.tramos.map(s => `${s.vuelo} ${s.desde}-${s.hasta} ${fl(s.fecha)}`).join(', ')} · ${d.pasajeros.length} pasajeros · costo ${plata(d.costo, d.moneda)}.${sumados.length ? ' Pasajeros sumados: ' + sumados.join(', ') + '.' : ''}${d.avisos.length ? ' Para revisar: ' + d.avisos.join(' ') : ''}`);
     res.redirect(`/caso/${c.id}?paso=vuelos#reservar`);
   }));
