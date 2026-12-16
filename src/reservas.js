@@ -72,7 +72,7 @@ function fila(r, k, pax, editable) {
   const caja = (bg, bd, inner) => `<div style="padding:10px 12px;border:1px solid ${bd};background:${bg};border-radius:10px;margin-top:8px">${inner}</div>`;
   if (r.estado === 'confirmada') {
     const fechas = t === 'Hotel' ? `${lindo(r.f1)} → ${lindo(r.f2)} (${noches(r.f1, r.f2)} noches)` : [r.f1 ? lindo(r.f1) + (r.hora ? ' ' + esc(r.hora) : '') : '', r.f2 ? 'vuelta ' + lindo(r.f2) + (r.hora2 ? ' ' + esc(r.hora2) : '') : ''].filter(Boolean).join(' · ');
-    return caja('#F3FAF5', '#BFDCC9', `<div class=row style="justify-content:space-between;gap:8px"><span>${cab}<div class=mut style="font-size:13px">${fechas}${r.codigo ? ` · <span class="chip ve" style="font-size:11px">Código ${esc(r.codigo)}</span>` : ''}</div></span>${editable !== false ? `<form method=post action=/reserva/${r.id}/desmarcar style=margin:0><button style="font-size:12px;padding:4px 10px">Desmarcar</button></form>` : ''}</div>`);
+    return caja('#F3FAF5', '#BFDCC9', `<div class=row style="justify-content:space-between;gap:8px"><span>${cab}<div class=mut style="font-size:13px">${fechas}${r.codigo ? ` · <span class="chip ve" style="font-size:11px">Código ${esc(r.codigo)}</span>` : ''}${r.costo ? ` · costo ${plata(r.costo, k?.moneda)}` : ''}${r.pnr_id ? ' · cargado desde Amadeus' : ''}</div></span>${editable !== false ? `<form method=post action=/reserva/${r.id}/desmarcar style=margin:0><button style="font-size:12px;padding:4px 10px">Desmarcar</button></form>` : ''}</div>`);
   }
   if (r.estado === 'no_aplica') return caja('#F7F8FA', '#E1E5EA', `<div class=row style="justify-content:space-between;gap:8px"><span class=mut>${cab} · no hacía falta reservarlo</span>${editable !== false ? `<form method=post action=/reserva/${r.id}/desmarcar style=margin:0><button style="font-size:12px;padding:4px 10px">Deshacer</button></form>` : ''}</div>`);
   if (!editable) return caja('#fff', '#F0E6E1', `${cab}${planTxt ? `<div class=mut style="font-size:13px">${planTxt}</div>` : ''}`);
@@ -90,7 +90,7 @@ function fila(r, k, pax, editable) {
 }
 
 // la tarjeta "Próximo paso: reservar todo"
-function tarjeta(c, reservas, k, pasajeros, acc, verPaso) {
+function tarjeta(c, reservas, k, pasajeros, acc, verPaso, pnrs = []) {
   const pasos = PASOS.map(p => ({ ...p, rs: reservas.filter(r => pasoDe(r) === p.id) })).filter(p => p.rs.length);
   const actual = (pasos.find(p => p.rs.some(r => !hecha(r))) || { id: 'revisar' }).id;
   const ver = verPaso && (verPaso === 'revisar' || pasos.some(p => p.id === verPaso)) ? verPaso : actual;
@@ -104,12 +104,13 @@ function tarjeta(c, reservas, k, pasajeros, acc, verPaso) {
     const pend = reservas.filter(r => !hecha(r)).length;
     cuerpo = `<h3 style="margin:6px 0 2px">📋 Así queda el viaje</h3><p class=mut style="margin:0 0 4px;font-size:13px">Armado con lo que reservaste (fechas y códigos reales). En gris, lo que falta reservar.</p>
       ${it.problemas.length ? `<div class="aviso rojo" style="display:block;margin:8px 0"><b>Revisá antes de seguir:</b><ul style="margin:4px 0 0 18px;padding:0">${it.problemas.map(x => `<li>${x}</li>`).join('')}</ul></div>` : pend ? '' : '<div class=aviso style="margin:8px 0">✓ Todo cierra: cada noche tiene su hotel y las fechas están dentro del viaje.</div>'}
-      ${it.html}
+      ${it.html}${pnrs.length ? `<details style="margin-top:10px"><summary class=mut style="cursor:pointer">✈️ Detalle de los aéreos (pasajeros, tickets y costo)</summary>${pnrHtml(c, pnrs, k, true)}</details>` : ''}
       <div class=row style="margin-top:12px;gap:8px;align-items:center">${pend ? `<span class=mut>Faltan ${pend} cosa${pend > 1 ? 's' : ''} por reservar.</span>` : acc.replace('class="g"', 'class="p"').replace('<button', it.problemas.length ? `<button onclick="return confirm('Hay cosas que no cierran en el itinerario. ¿Pasar a Saldo igual?')"` : '<button')}</div>`;
   } else {
     const p = pasos.find(x => x.id === ver), bloq = idx(ver) > idx(actual), ant = pasos[idx(actual)];
     cuerpo = `<h3 style="margin:6px 0 2px">${p.ico} Paso ${idx(ver) + 1}: ${p.nom}</h3>
       ${bloq ? `<div class=aviso style="margin:6px 0">Primero terminá <b>${ant.nom}</b>, así las fechas de acá se reservan sobre lo que ya está confirmado.</div>` : `<p class=mut style="margin:0;font-size:13px">Reservá cada uno con su proveedor y cargá el código y las fechas reales. Si no coinciden con la cotización, te avisa antes de guardar.</p>`}
+      ${ver === 'vuelos' ? pnrHtml(c, pnrs, k) : ''}
       ${p.rs.map(r => fila(r, k, pasajeros, !bloq)).join('')}
       ${!bloq && p.rs.every(hecha) ? `<p style="margin-top:10px"><a class="btn p" href="/caso/${c.id}?paso=${(pasos[idx(ver) + 1] || { id: 'revisar' }).id}#reservar">Siguiente: ${(pasos[idx(ver) + 1] || { nom: 'Revisar itinerario' }).nom} →</a></p>` : ''}
       <details style="margin-top:12px"><summary class=mut style="cursor:pointer">📋 Ver cómo va quedando el itinerario${it.problemas.length ? ` <span style="color:#B84A53">· ${it.problemas.length} cosa${it.problemas.length > 1 ? 's' : ''} para revisar</span>` : ''}</summary>${it.problemas.length ? `<ul style="color:#B84A53;margin:6px 0 0 18px;padding:0">${it.problemas.map(x => `<li>${x}</li>`).join('')}</ul>` : ''}${it.html}</details>`;
@@ -125,6 +126,44 @@ function tarjeta(c, reservas, k, pasajeros, acc, verPaso) {
       if(av.length&&!confirm('Ojo, no coincide con lo cotizado:\\n\\n'+av.join('\\n')+'\\n\\n¿Lo guardo igual?'))e.preventDefault()}))</script>`;
 }
 
+
+// ——— reservas de Amadeus (PNR) pegadas por Sol ———
+const AER = { JA: 'JetSMART', AR: 'Aerolíneas Argentinas', LA: 'LATAM', G3: 'Gol', AD: 'Azul', CM: 'Copa', AV: 'Avianca', H2: 'Sky', IB: 'Iberia', UX: 'Air Europa', AZ: 'ITA Airways', AF: 'Air France', KL: 'KLM', LH: 'Lufthansa', TK: 'Turkish', EK: 'Emirates', QR: 'Qatar', AA: 'American', UA: 'United', DL: 'Delta', AM: 'Aeroméxico', FO: 'Flybondi', VY: 'Vueling', FR: 'Ryanair', U2: 'easyJet', TP: 'TAP', BA: 'British Airways', ET: 'Ethiopian' };
+const fl = f => { if (!f) return ''; const [y, m, d] = f.split('-').map(Number); return `${DS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]} ${d}/${m}`; };
+const plata = (n, mon) => `${mon || 'USD'} ${Number(n || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+function pnrHtml(c, pnrs, k, soloVer) {
+  const form = soloVer ? '' : `<details${pnrs.length ? '' : ' open'} style="margin:10px 0;padding:10px 12px;border:1px dashed #C9D3DD;border-radius:10px;background:#FAFCFE"><summary style="cursor:pointer;font-weight:700">📋 Pegar la reserva de Amadeus</summary>
+    <p class=mut style="font-size:13px;margin:6px 0">Copiá la reserva entera de Amadeus (nombres, vuelos y las líneas FA PAX de los tickets) y pegala acá. Se cargan solos los vuelos, el localizador, los horarios, los tickets y el costo, y te avisa si algo no cierra.</p>
+    <form method=post action=/caso/${c.id}/pnr><textarea name=texto rows=7 required style="font-family:ui-monospace,Menlo,monospace;font-size:12px" placeholder="1.APELLIDO/NOMBRE   2.APELLIDO/NOMBRE&#10;3  JA3826 S 08MAR 1 AEPREC HK6  0453 0955  08MAR  E  JA/X7LRUS&#10;FA PAX 974-5033503686 /ETWJ/USD282.80/18NOV26/...S3/P1"></textarea><p style="margin:6px 0 0"><button class=p>Leer y guardar</button></p></form></details>`;
+  return form + pnrs.map(x => {
+    const d = x.data || {}, ps = d.pasajeros || [], ts = d.tramos || [], tk = d.tickets || [];
+    const celda = (p, s) => { const t = tk.find(t => t.pax === p.n && t.segs.includes(s.seg)); return t ? `<div style="font-size:12px">${esc(t.ticket)}</div><div class=mut style="font-size:12px">${plata(t.monto, t.moneda)}</div>` : '<span style="color:#B84A53;font-size:12px">sin ticket</span>'; };
+    const th = 'style="text-align:left;padding:5px 8px;border-bottom:2px solid #E1E5EA;font-size:12px;color:#6B7580"', td = 'style="padding:5px 8px;border-bottom:1px solid #F0F2F4;vertical-align:top"';
+    return `<div style="border:1px solid #DCE3EA;border-radius:12px;padding:12px;margin:10px 0;background:#fff">
+      <div class=row style="justify-content:space-between;gap:8px;flex-wrap:wrap"><b>✈️ Reserva ${esc(x.localizador || 's/localizador')} · ${esc(AER[(ts[0] || {}).aerolinea] || (ts[0] || {}).aerolinea || '')} · ${ps.length} pasajero${ps.length === 1 ? '' : 's'}</b>
+        <span class=row style="gap:8px;align-items:center"><span class="chip ve">Costo ${plata(x.costo, x.moneda)}</span>${soloVer ? '' : `<form method=post action=/pnr/${x.id}/borrar style=margin:0><button style="font-size:12px;padding:4px 10px" onclick="return confirm('¿Borrar esta reserva leída? Los vuelos marcados con ella vuelven a quedar sin reservar.')">Borrar</button></form>`}</span></div>
+      ${(d.avisos || []).length ? `<div class="aviso rojo" style="display:block;margin:8px 0"><b>Revisá:</b><ul style="margin:4px 0 0 18px;padding:0">${d.avisos.map(a => `<li>${esc(a)}</li>`).join('')}</ul></div>` : '<div class=aviso style="margin:8px 0">✓ Todo cierra: vuelos confirmados (HK) y cada pasajero tiene su ticket.</div>'}
+      <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:14px"><tr><th ${th}>Vuelo</th><th ${th}>Fecha</th><th ${th}>Tramo</th><th ${th}>Sale</th><th ${th}>Llega</th><th ${th}>Clase</th><th ${th}>Estado</th></tr>
+        ${ts.map(s => `<tr><td ${td}><b>${esc(s.vuelo)}</b></td><td ${td}>${fl(s.fecha)}</td><td ${td}>${esc(s.desde)} → ${esc(s.hasta)}</td><td ${td}>${esc(s.sale || '')}</td><td ${td}>${esc(s.llega || '')}${s.llega_fecha && s.llega_fecha !== s.fecha ? ` <span class=mut>(${fl(s.llega_fecha)})</span>` : ''}</td><td ${td}>${esc(s.clase)}</td><td ${td}>${s.estado === 'HK' ? '<span class="chip ve" style="font-size:11px">HK confirmado</span>' : `<span class="chip op" style="font-size:11px">${esc(s.estado)}</span>`}</td></tr>`).join('')}</table></div>
+      <div style="overflow-x:auto;margin-top:8px"><table style="width:100%;border-collapse:collapse;font-size:14px"><tr><th ${th}>Pasajero</th>${ts.map(s => `<th ${th}>${esc(s.vuelo)} · ${fl(s.fecha)}</th>`).join('')}<th ${th} style="text-align:right">Total</th></tr>
+        ${ps.map(p => `<tr><td ${td}>${p.n}. <b>${esc(p.apellido)}</b>/${esc(p.nombre)}</td>${ts.map(s => `<td ${td}>${celda(p, s)}</td>`).join('')}<td ${td} style="text-align:right">${plata(tk.filter(t => t.pax === p.n).reduce((a, t) => a + (t.monto || 0), 0), x.moneda)}</td></tr>`).join('')}
+        ${tk.filter(t => !t.pax).map(t => `<tr><td ${td} colspan=${ts.length + 1}><span style="color:#B84A53">Ticket cortado ${esc(t.ticket)}</span> <span class=mut>(no dice pasajero ni vuelo)</span></td><td ${td} style="text-align:right">${plata(t.monto, t.moneda)}</td></tr>`).join('')}
+        <tr><td ${td} colspan=${ts.length + 1}><b>Costo total del aéreo</b>${d.cotizado ? ` <span class=mut>· se cotizó ${plata(d.cotizado, x.moneda)} (${x.costo - d.cotizado > 0 ? '+' : ''}${plata(x.costo - d.cotizado, x.moneda)})</span>` : ''}</td><td ${td} style="text-align:right"><b>${plata(x.costo, x.moneda)}</b></td></tr></table></div>
+      <div class=mut style="font-size:12px;margin-top:6px">Cargado por ${esc(x.quien || '')} el ${new Date(x.creado).toLocaleDateString('es-AR')}.</div></div>`;
+  }).join('');
+}
+
+// el vuelo reservado completa su check-in (localizador y fecha) para que el aviso salga solo
+async function checkins(r) {
+  if (!r.codigo) return;
+  const tramos = esIV(r) ? [['ida', r.f1, r.hora], ['vuelta', r.f2, r.hora2]] : [['intermedio', r.f1, r.hora]];
+  for (const [tr, fe, h] of tramos) {
+    const v = await one(`select id from vuelos where caso_id=$1 and tramo=$2 and localizador is null order by id limit 1`, [r.caso_id, tr]); if (!v) continue;
+    await q(`update vuelos set localizador=$2, sale=coalesce(sale, $3::timestamptz) where id=$1`, [v.id, r.codigo, fe ? `${fe} ${h || '12:00'}:00-03` : null]);
+  }
+}
+
 function rutas(app, { wrap, log }) {
   app.post('/reserva/:id/marcar', wrap(async (req, res) => {
     const b = req.body, r0 = await one('select * from reservas where id=$1', [req.params.id]); if (!r0) return res.status(404).send('No existe');
@@ -134,15 +173,68 @@ function rutas(app, { wrap, log }) {
     const r = await one(`update reservas set estado='confirmada', codigo=nullif($2,''), f1=$3, f2=$4, hora=nullif($5,''), hora2=nullif($6,''), reservada_en=now(), reservada_por=$7 where id=$1 returning *`,
       [r0.id, cod, f(b.f1), f(b.f2), String(b.hora || '').slice(0, 5), String(b.hora2 || '').slice(0, 5), req.session.quien]);
     await log(r.caso_id, req.session.quien, `Reservado: ${r.servicio}${r.f1 ? ' · ' + lindo(r.f1) + (r.f2 ? ' → ' + lindo(r.f2) : '') : ''}${r.codigo ? ' (código ' + r.codigo + ')' : ''}.`);
-    // el vuelo reservado completa su check-in (localizador y fecha) para que el aviso salga solo
-    if (t === 'Aéreo' && r.codigo) {
-      const tramos = esIV(r) ? [['ida', r.f1, r.hora], ['vuelta', r.f2, r.hora2]] : [['intermedio', r.f1, r.hora]];
-      for (const [tr, fe, h] of tramos) {
-        const v = await one(`select id from vuelos where caso_id=$1 and tramo=$2 and localizador is null order by id limit 1`, [r.caso_id, tr]); if (!v) continue;
-        await q(`update vuelos set localizador=$2, sale=coalesce(sale, $3::timestamptz) where id=$1`, [v.id, r.codigo, fe ? `${fe} ${h || '12:00'}:00-03` : null]);
+    if (t === 'Aéreo') await checkins(r);
+    res.redirect(`/caso/${r.caso_id}#reservar`);
+  }));
+
+  // Sol pega la reserva de Amadeus: se guarda todo y se marcan los vuelos
+  app.post('/caso/:id/pnr', wrap(async (req, res) => {
+    const c = await one('select c.*, p.nombre from casos c join personas p on p.id=c.persona_id where c.id=$1', [req.params.id]); if (!c) return res.status(404).send('No existe');
+    const k = await one(`select * from cotizaciones where caso_id=$1 and estado='aceptada' order by id desc limit 1`, [c.id]);
+    const texto = String(req.body.texto || '').slice(0, 50000), d = require('./pnr').leer(texto, ymd(k?.sale));
+    if (!d.tramos.length) { await log(c.id, req.session.quien, 'Pegó una reserva de Amadeus pero no se encontraron vuelos en el texto.'); return res.redirect(`/caso/${c.id}?paso=vuelos&pnr=nada#reservar`); }
+    // pasajeros: los compara con los del viaje y suma los que faltan
+    const norm = x => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().split(/[^A-Z]+/).filter(Boolean);
+    const pax = await q('select p.id, p.nombre from caso_pasajeros cp join personas p on p.id=cp.persona_id where cp.caso_id=$1', [c.id]);
+    const titular = await one('select id, nombre from personas where id=$1', [c.persona_id]);
+    const esta = (pp, lista) => lista.find(x => { const t = norm(x.nombre); return norm(pp.apellido).every(w => t.includes(w)) && norm(pp.nombre).slice(0, 1).every(w => t.includes(w)); });
+    const tit = s => s.toLowerCase().replace(/(^|[ '-])\S/g, m => m.toUpperCase());
+    const sumados = [];
+    for (const pp of d.pasajeros) {
+      if (esta(pp, pax)) continue;
+      let pid = esta(pp, [titular]) ? titular.id : null;
+      if (!pid) pid = (await one(`insert into personas(nombre, origen) values($1,'Pasajero') returning id`, [tit(`${pp.nombre} ${pp.apellido}`)])).id;
+      await q('insert into caso_pasajeros(caso_id, persona_id) values($1,$2) on conflict do nothing', [c.id, pid]); sumados.push(tit(`${pp.nombre} ${pp.apellido}`));
+    }
+    for (const x of pax) if (d.pasajeros.length && !d.pasajeros.some(pp => esta(pp, [x]))) d.avisos.push(`${x.nombre} está como pasajero del viaje pero no aparece en esta reserva.`);
+    if (k?.pax && d.pasajeros.length && d.pasajeros.length !== +k.pax) d.avisos.push(`La reserva tiene ${d.pasajeros.length} pasajeros y la cotización era para ${k.pax}.`);
+    // costo cotizado del aéreo (lo que se vendió)
+    const itemsA = (k?.items || []).filter(i => i.item === 'Aéreo');
+    d.cotizado = Math.round(itemsA.reduce((a, i) => a + (+i.costo || 0), 0) * 100) / 100 || null;
+    if (sumados.length) d.sumados = sumados;
+    const x = await one('insert into pnrs(caso_id, texto, data, localizador, costo, moneda, quien) values($1,$2,$3,$4,$5,$6,$7) returning *', [c.id, texto, JSON.stringify(d), d.localizador, d.costo, d.moneda, req.session.quien]);
+    // marca los vuelos: ida y vuelta (primero y último tramo) o cada tramo con su fecha
+    const ts = [...d.tramos].sort((a, b) => (a.fecha + a.sale < b.fecha + b.sale ? -1 : 1));
+    const aereos = (await q(`select * from reservas where caso_id=$1 and coalesce(tipo, split_part(servicio,' · ',1))='Aéreo' and estado<>'no_aplica' order by coalesce(dia,999), id`, [c.id]));
+    const libres = aereos.filter(r => r.estado !== 'confirmada');
+    const usados = new Set(), marcar = async (r, a, b) => {
+      const pl = plan(r, k), costo = Math.round(d.tickets.filter(t => t.segs.some(sg => [a, b].filter(Boolean).some(s => s.seg === sg))).reduce((s, t) => s + (t.monto || 0), 0) * 100) / 100;
+      const r2 = await one(`update reservas set estado='confirmada', codigo=$2, f1=$3, hora=$4, f2=$5, hora2=$6, costo=$7, pnr_id=$8, reservada_en=now(), reservada_por=$9 where id=$1 returning *`, [r.id, d.localizador, a.fecha, a.sale, b ? b.fecha : null, b ? b.sale : null, costo || null, x.id, req.session.quien]);
+      if (pl.f1 && pl.f1 !== a.fecha) d.avisos.push(`${a.vuelo} sale el ${fl(a.fecha)} y en la cotización decía ${fl(pl.f1)}.`);
+      if (b && pl.f2 && pl.f2 !== b.fecha) d.avisos.push(`${b.vuelo} (vuelta) sale el ${fl(b.fecha)} y en la cotización decía ${fl(pl.f2)}.`);
+      [a, b].filter(Boolean).forEach(s => usados.add(s.seg)); await checkins(r2);
+    };
+    const iv = libres.find(esIV);
+    if (iv && ts.length >= 2 && ts[ts.length - 1].hasta === ts[0].desde) await marcar(iv, ts[0], ts[ts.length - 1]);
+    for (const s of ts.filter(s => !usados.has(s.seg))) { const r = libres.find(r => !esIV(r) && r.estado !== 'confirmada' && plan(r, k).f1 === s.fecha && !usados.has('r' + r.id)); if (r) { usados.add('r' + r.id); r.estado = 'confirmada'; await marcar(r, s); } }
+    const resto = ts.filter(s => !usados.has(s.seg));
+    if (resto.length) { // vuelos que no estaban en la cotización: se agregan como reservas nuevas, ya confirmadas
+      const vuelta = resto.length >= 2 && resto[resto.length - 1].hasta === resto[0].desde;
+      const grupos = vuelta ? [[resto[0], resto[resto.length - 1]], ...resto.slice(1, -1).map(s => [s])] : resto.map(s => [s]);
+      for (const [a, b] of grupos) {
+        const r = await one(`insert into reservas(caso_id, servicio, tipo, proveedor) values($1,$2,'Aéreo',$3) returning *`, [c.id, `Aéreo · ${a.desde} – ${a.hasta}${b ? ` / ${b.desde} – ${b.hasta} · Ida y vuelta` : ''}`, AER[a.aerolinea] || a.aerolinea]);
+        await marcar(r, a, b);
       }
     }
-    res.redirect(`/caso/${r.caso_id}#reservar`);
+    await q('update pnrs set data=$2 where id=$1', [x.id, JSON.stringify(d)]);
+    await log(c.id, req.session.quien, `Cargó la reserva de Amadeus ${d.localizador || ''}: ${d.tramos.map(s => `${s.vuelo} ${s.desde}-${s.hasta} ${fl(s.fecha)}`).join(', ')} · ${d.pasajeros.length} pasajeros · costo ${plata(d.costo, d.moneda)}.${sumados.length ? ' Pasajeros sumados: ' + sumados.join(', ') + '.' : ''}${d.avisos.length ? ' Para revisar: ' + d.avisos.join(' ') : ''}`);
+    res.redirect(`/caso/${c.id}?paso=vuelos#reservar`);
+  }));
+  app.post('/pnr/:id/borrar', wrap(async (req, res) => {
+    const x = await one('delete from pnrs where id=$1 returning *', [req.params.id]); if (!x) return res.redirect('/');
+    await q(`update reservas set estado='pendiente', codigo=null, f1=null, f2=null, hora=null, hora2=null, costo=null, pnr_id=null, reservada_en=null where pnr_id=$1`, [x.id]);
+    await log(x.caso_id, req.session.quien, `Borró la reserva de Amadeus ${x.localizador || ''}.`);
+    res.redirect(`/caso/${x.caso_id}?paso=vuelos#reservar`);
   }));
   app.post('/reserva/:id/noaplica', wrap(async (req, res) => {
     const r = await one(`update reservas set estado='no_aplica' where id=$1 returning *`, [req.params.id]); if (!r) return res.status(404).send('No existe');
