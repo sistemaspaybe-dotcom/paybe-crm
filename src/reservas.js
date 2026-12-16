@@ -293,24 +293,31 @@ async function alertaInicio() {
 }
 
 // ——— catálogo: cada cosa que se reserva queda guardada para la próxima cotización ———
+const BASES = ['Hotel', 'Traslado', 'Tren', 'Ferry', 'Bus', 'Auto', 'Excursión', 'Asistencia'];
 async function alCatalogo(r, k) {
-  const t = tipoDe(r); if (t === 'Aéreo' || !r.nombre && !r.proveedor) return;
+  const t0 = tipoDe(r); if (t0 === 'Aéreo') return;
+  const base = BASES.find(b => t0 === b || t0.startsWith(b + ' ')) || 'Otro', resto = base !== t0 && base !== 'Asistencia' ? t0.slice(base.length).trim() : '';
   const pt = String(r.servicio || '').split(' · ').slice(1).filter(x => !/^d[ií]as? \d|^\d+ noches?$/.test(x));
-  const nombre = r.nombre || sinAgencia(r.proveedor), ciudad = t === 'Hotel' || t === 'Excursión' ? pt[0] || null : pt[0] || null, categoria = pt.find(x => /★/.test(x)) || null;
-  const agencia = (/\(([^)]+)\)/.exec(r.proveedor || '') || [])[1] || null;
-  const pax = Math.max(1, +k?.pax || 1), n = t === 'Hotel' ? noches(r.f1, r.f2) : 0;
-  const unidad = t === 'Hotel' ? 'noche' : 'persona', cu = r.costo == null ? null : Math.round((t === 'Hotel' ? r.costo / Math.max(1, n) : r.costo / pax) * 100) / 100;
+  let nombre, ciudad, agencia = (/\(([^)]+)\)/.exec(r.proveedor || '') || [])[1] || null;
+  if (r.nombre) { nombre = r.nombre; ciudad = resto || (base === 'Asistencia' ? null : pt[0]) || null; }
+  else if (resto) { nombre = pt.find(x => !/★/.test(x)) || sinAgencia(r.proveedor); ciudad = resto; agencia = agencia || (pt.length ? sinAgencia(r.proveedor) : null); } // formato viejo: "Hotel Florencia · nombre", proveedor = agencia
+  else { nombre = sinAgencia(r.proveedor) || pt.join(' · '); ciudad = base === 'Asistencia' ? null : pt[0] || null; }
+  if (!nombre || nombre.length < 3) return;
+  const categoria = pt.find(x => /★/.test(x)) || null, pax = Math.max(1, +k?.pax || 1), n = base === 'Hotel' ? noches(r.f1, r.f2) : 0;
+  const unidad = base === 'Hotel' ? 'noche' : 'persona', cu = r.costo == null ? null : Math.round((base === 'Hotel' ? r.costo / Math.max(1, n) : r.costo / pax) * 100) / 100;
   await q(`insert into catalogo(tipo, nombre, ciudad, categoria, proveedor, link, costo, moneda, unidad, costo_unidad, nota, ultimo_caso) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
     on conflict (lower(tipo), lower(nombre), lower(coalesce(ciudad,''))) do update set categoria=coalesce(excluded.categoria, catalogo.categoria), proveedor=coalesce(excluded.proveedor, catalogo.proveedor), link=coalesce(excluded.link, catalogo.link),
       costo=coalesce(excluded.costo, catalogo.costo), moneda=excluded.moneda, unidad=excluded.unidad, costo_unidad=coalesce(excluded.costo_unidad, catalogo.costo_unidad), nota=coalesce(excluded.nota, catalogo.nota),
       veces=catalogo.veces + 1, ultimo_caso=excluded.ultimo_caso, actualizado=now()`,
-    [/^Asistencia/.test(t) ? 'Asistencia' : t, nombre, ciudad, categoria, agencia, /^https?:/.test(r.link || '') ? r.link : null, r.costo, k?.moneda || 'USD', unidad, cu, r.nota || null, r.caso_id]);
+    [base, nombre, ciudad, categoria, agencia, /^https?:/.test(r.link || '') ? r.link : null, r.costo, k?.moneda || 'USD', unidad, cu, r.nota || null, r.caso_id]);
 }
 
 function rutas(app, { wrap, log, page }) {
   setTimeout(async () => { try {
-    if ((await one('select count(*)::int n from catalogo')).n) return;
+    if (await one("select 1 from ajustes where clave='catalogo_v2'")) return;
+    await q('delete from catalogo');
     for (const r of await q(`select * from reservas where estado='confirmada'`)) await alCatalogo(r, await one(`select * from cotizaciones where caso_id=$1 and estado='aceptada' order by id desc limit 1`, [r.caso_id]));
+    await q("insert into ajustes(clave,valor) values('catalogo_v2','1') on conflict do nothing");
   } catch (e) { console.error('catálogo inicial', e.message); } }, 5000);
   app.get('/catalogo', wrap(async (req, res) => {
     const b = String(req.query.q || '').trim(), t = String(req.query.tipo || '');
