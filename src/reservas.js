@@ -71,7 +71,7 @@ function extras(r, t) {
   return `<div style="display:flex;gap:8px;flex-wrap:wrap;width:100%">
     ${L(t === 'Hotel' ? 'Hotel' : 'Nombre', `<input name=nombre value="${esc(r.nombre || sinAgencia(r.proveedor))}" style="width:220px"${t === 'Hotel' ? ' required' : ''}>`)}
     ${L('Link (reserva, voucher o web)', `<input name=link type=url value="${esc(/^https?:/.test(r.link || '') ? r.link : '')}" placeholder="https://…" style="width:260px">`)}
-    ${L('Costo real', `<input name=costo type=number step=0.01 min=0 value="${r.costo ?? ''}" placeholder="USD" style="width:110px">`)}
+    ${L('Costo real (obligatorio)', `<input name=costo type=number step=0.01 min=0 value="${r.costo ?? ''}" placeholder="USD" style="width:110px" required>`)}
     ${L(t === 'Hotel' ? 'Habitación / régimen / notas' : 'Notas', `<input name=nota value="${esc(r.nota || '')}" placeholder="${t === 'Hotel' ? 'Ej: doble superior, con desayuno' : 'Ej: punto de encuentro'}" style="width:260px">`)}</div>`;
 }
 
@@ -263,6 +263,7 @@ function rutas(app, { wrap, log }) {
     const t = tipoDe(r0), f = x => /^\d{4}-\d{2}-\d{2}$/.test(x || '') ? x : null, cod = String(b.codigo || '').trim().slice(0, 60);
     if ((t === 'Aéreo' || t === 'Hotel') && !cod) return res.redirect(`/caso/${r0.caso_id}#reservar`);
     if (t === 'Hotel' && (!f(b.f1) || !f(b.f2) || b.f2 <= b.f1)) return res.redirect(`/caso/${r0.caso_id}#reservar`);
+    if (t !== 'Aéreo' && (b.costo === undefined || b.costo === '' || isNaN(+b.costo))) return res.redirect(`/caso/${r0.caso_id}#reservar`);
     const link = /^https?:\/\/\S+$/.test(String(b.link || '').trim()) ? String(b.link).trim().slice(0, 500) : null, costo = b.costo !== undefined && b.costo !== '' && !isNaN(+b.costo) ? +b.costo : null;
     const r = await one(`update reservas set estado='confirmada', codigo=nullif($2,''), f1=$3, f2=$4, hora=nullif($5,''), hora2=nullif($6,''), reservada_en=now(), reservada_por=$7,
         nombre=coalesce(nullif($8,''), nombre), link=coalesce($9, link), costo=coalesce($10, costo), nota=coalesce(nullif($11,''), nota) where id=$1 returning *`,
