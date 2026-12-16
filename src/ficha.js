@@ -173,6 +173,23 @@ function rutas(app, { wrap, log }) {
     await q('update casos set ficha=$2 where id=$1', [c.id, JSON.stringify(f)]);
     res.redirect(`/caso/${c.id}?paso=ficha#reservar`);
   }));
+  // Sol la revisó: queda lista para mandar
+  app.post('/caso/:id/ficha/lista', wrap(async (req, res) => {
+    const c = await one('select * from casos where id=$1', [req.params.id]); if (!c) return res.status(404).send('No existe');
+    const lista = req.body.deshacer ? null : { por: req.session.quien, cuando: new Date().toISOString() };
+    await q('update casos set ficha=$2 where id=$1', [c.id, JSON.stringify({ ...(c.ficha || {}), lista })]);
+    await log(c.id, req.session.quien, lista ? 'Revisó la ficha de viaje: lista para mandar cuando termine de pagar.' : 'Volvió a abrir la ficha de viaje para editarla.');
+    res.redirect(`/caso/${c.id}?paso=ficha#reservar`);
+  }));
+  // se le manda al cliente (por el chat del CRM o "ya se la mandé" si fue por afuera)
+  app.post('/caso/:id/ficha/enviar', wrap(async (req, res) => {
+    const c = await one('select * from casos where id=$1', [req.params.id]); if (!c) return res.status(404).send('No existe');
+    let por = 'afuera del CRM';
+    if (req.body.enviar) { try { por = await require('./canales').enviar(c.id, String(req.body.texto || '').trim()); } catch (e) { await log(c.id, 'CRM', 'No se pudo mandar la ficha de viaje: ' + e.message); return res.redirect('/caso/' + c.id); } }
+    await q('update casos set ficha=$2 where id=$1', [c.id, JSON.stringify({ ...(c.ficha || {}), enviada: { por: req.session.quien, canal: por, cuando: new Date().toISOString() } })]);
+    await log(c.id, req.session.quien, `Se le mandó la documentación de viaje (${por}).`);
+    res.redirect('/caso/' + c.id);
+  }));
   // equipaje de una reserva de Amadeus
   app.post('/pnr/:id/equipaje', wrap(async (req, res) => {
     const x = await one('select * from pnrs where id=$1', [req.params.id]); if (!x) return res.status(404).send('No existe');
