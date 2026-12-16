@@ -221,6 +221,23 @@ function checkinsHtml(c, vuelos) {
         <a class=btn href="/vuelo/${v.id}" style="font-size:13px">${falta ? 'Completar' : 'Ver / cambiar'}</a></div>`; }).join('')}`;
 }
 
+// en Inicio: viajes en Reservando con vuelos sin reservar (a los 2 días, o antes si el viaje está cerca)
+async function alertaInicio() {
+  const cs = await q(`select c.id, c.sale, p.nombre, coalesce(c.docs_ok_en, c.actualizado) desde,
+      (select array_agg(split_part(r.servicio,' · ',2) order by coalesce(r.dia,999)) from reservas r where r.caso_id=c.id and coalesce(r.tipo, split_part(r.servicio,' · ',1))='Aéreo' and r.estado<>'no_aplica' and (r.estado<>'confirmada' or r.codigo is null)) faltan,
+      (select count(*) from vuelos v where v.caso_id=c.id and (v.localizador is null or v.sale is null) and v.hecho_en is null)::int sin_loc
+    from casos c join personas p on p.id=c.persona_id where c.fase='venta' and c.etapa='reservando' and coalesce(c.prueba,false)=false`);
+  const hoy = Date.now(), lista = cs.filter(c => (c.faltan && c.faltan.length) || c.sin_loc)
+    .map(c => ({ ...c, dias: c.sale ? Math.ceil((new Date(c.sale) - hoy) / 864e5) : null, hace: Math.floor((hoy - new Date(c.desde)) / 864e5) }))
+    .filter(c => c.hace >= 2 || (c.dias != null && c.dias <= 30)).sort((a, b) => (a.dias ?? 9999) - (b.dias ?? 9999));
+  if (!lista.length) return '';
+  const urg = c => c.dias != null && c.dias <= 30;
+  return `<div class="card" style="border:2px solid ${lista.some(urg) ? '#B84A53' : '#E3A23B'};background:${lista.some(urg) ? '#FFF5F4' : '#FFFAF0'}"><h2 style="margin:0">✈️ Vuelos sin reservar · ${lista.length} viaje${lista.length > 1 ? 's' : ''}</h2>
+    ${lista.map(c => { const n = (c.faltan || []).length; return `<a href="/caso/${c.id}?paso=vuelos#reservar" style="display:block;text-decoration:none;color:inherit;padding:10px 0;border-top:1px solid #EFE3D6;margin-top:8px">
+      <b>${esc(c.nombre)}</b>: ${n ? `falta reservar ${n} vuelo${n > 1 ? 's' : ''} (${c.faltan.map(esc).join(', ')})` : `${c.sin_loc} check-in${c.sin_loc > 1 ? 's' : ''} sin localizador o sin fecha`}
+      <div style="font-size:13px;${urg(c) ? 'color:#B84A53;font-weight:700' : 'color:#6B7580'}">${c.dias != null ? (c.dias <= 0 ? 'El viaje ya salió' : `Viajan en ${c.dias} día${c.dias > 1 ? 's' : ''}`) : 'Sin fecha de viaje'} · en Reservando hace ${c.hace} día${c.hace === 1 ? '' : 's'}</div></a>`; }).join('')}</div>`;
+}
+
 function rutas(app, { wrap, log }) {
   app.post('/reserva/:id/marcar', wrap(async (req, res) => {
     const b = req.body, r0 = await one('select * from reservas where id=$1', [req.params.id]); if (!r0) return res.status(404).send('No existe');
@@ -306,4 +323,4 @@ function rutas(app, { wrap, log }) {
   }));
 }
 
-module.exports = { tarjeta, rutas, tipoDe, PASOS, plan, itinerario };
+module.exports = { tarjeta, rutas, alertaInicio, tipoDe, PASOS, plan, itinerario };
