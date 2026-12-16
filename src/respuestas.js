@@ -179,6 +179,28 @@ async function comprobanteSena(casoId, { monto = null, moneda = null } = {}) {
   return true;
 }
 
+// total del viaje y lo pagado (en la moneda de la cotización aceptada)
+async function cuentas(casoId) {
+  const c = await one('select * from casos where id=$1', [casoId]);
+  const k = await one(`select * from cotizaciones where caso_id=$1 and estado='aceptada' order by id desc limit 1`, [casoId]);
+  const mon = k?.moneda || 'USD', n = k?.pax || (Number(c?.adultos) || 0) + (Number(c?.menores) || 0) || String(c?.cuantos || '').match(/\d+/g)?.reduce((a, x) => a + Number(x), 0) || 1;
+  const total = k?.precio_pp ? Math.round(k.precio_pp * n) : null;
+  const enMon = p => (p.moneda || 'USD') === mon ? Number(p.monto) || 0 : p.tipo_cambio ? (mon === 'USD' ? Number(p.monto) / Number(p.tipo_cambio) : Number(p.monto) * Number(p.tipo_cambio)) : 0;
+  const pagado = (await q('select * from pagos where caso_id=$1', [casoId])).reduce((a, p) => a + enMon(p), 0);
+  return { c, mon, total, pagado, falta: total ? Math.max(0, total - pagado) : null };
+}
+// el saldo puede ser en cuotas: solo cuando se completa el total pasa de Saldo a Pre-viaje (y el último pago queda como "Saldo")
+async function saldoCompleto(casoId, quien, pagoId = null) {
+  const x = await cuentas(casoId), fmt = v => `${x.mon} ${Math.round(v).toLocaleString('es-AR')}`;
+  if (!x.total || x.falta >= 1) { if (pagoId) await log(casoId, quien, `Cuota del saldo cargada.${x.total ? ` Pagó ${fmt(x.pagado)} de ${fmt(x.total)}: falta ${fmt(x.falta)}.` : ''}`); return false; }
+  if (pagoId) await q(`update pagos set que='Saldo' where id=$1`, [pagoId]);
+  if (x.c.fase === 'venta' && x.c.etapa === 'saldo') {
+    await q(`update casos set etapa='previaje', actualizado=now() where id=$1`, [casoId]);
+    await log(casoId, quien, `Pagó todo (${fmt(x.total)}). Pasa a Pre-viaje.`);
+  }
+  return true;
+}
+
 // el cliente ya es Cliente (venta) y manda un comprobante por el chat: se carga solo como pago, con el comprobante adjunto.
 // Si con eso completa el total y está en Saldo, pasa a Pre-viaje.
 async function comprobantePago(casoId, { monto = null, moneda = null, docId = null } = {}) {
@@ -186,24 +208,14 @@ async function comprobantePago(casoId, { monto = null, moneda = null, docId = nu
   if (!c || c.fase !== 'venta' || !monto) return false;
   const nom = 'Comprobante del chat #' + (docId || '');
   if (docId && await one('select 1 from comprobantes where caso_id=$1 and nombre=$2', [casoId, nom])) return true;
-  const k = await one(`select * from cotizaciones where caso_id=$1 and estado='aceptada' order by id desc limit 1`, [casoId]);
-  const mon = k?.moneda || 'USD', mo = ['USD', 'ARS'].includes(moneda) ? moneda : mon;
-  const n = k?.pax || (Number(c.adultos) || 0) + (Number(c.menores) || 0) || String(c.cuantos || '').match(/\d+/g)?.reduce((a, x) => a + Number(x), 0) || 1;
-  const total = k?.precio_pp ? Math.round(k.precio_pp * n) : null;
-  const enMon = p => (p.moneda || 'USD') === mon ? Number(p.monto) || 0 : p.tipo_cambio ? (mon === 'USD' ? Number(p.monto) / Number(p.tipo_cambio) : Number(p.monto) * Number(p.tipo_cambio)) : 0;
-  const antes = (await q('select * from pagos where caso_id=$1', [casoId])).reduce((a, p) => a + enMon(p), 0);
-  const ahora = antes + (mo === mon ? Number(monto) : 0), completa = total && ahora >= total - 0.5;
-  const pago = await one(`insert into pagos(caso_id,que,monto,medio,moneda,comprobante) values($1,$2,$3,'Transferencia',$4,true) returning id`, [casoId, completa ? 'Saldo' : 'Pago', monto, mo]);
+  const { mon } = await cuentas(casoId), mo = ['USD', 'ARS'].includes(moneda) ? moneda : mon;
+  const pago = await one(`insert into pagos(caso_id,que,monto,medio,moneda,comprobante) values($1,'Pago',$2,'Transferencia',$3,true) returning id`, [casoId, monto, mo]);
   if (docId) { const d = await one('select mime, datos from documentos where id=$1', [docId]); if (d?.datos) await q('insert into comprobantes(caso_id,pago_id,nombre,tipo,datos) values($1,$2,$3,$4,$5)', [casoId, pago.id, nom, d.mime || 'application/octet-stream', d.datos]); }
-  const fmt = v => `${mo} ${Number(v).toLocaleString('es-AR')}`;
-  await log(casoId, 'IA', `Mandó un comprobante por el chat (${fmt(monto)}) y se cargó solo como ${completa ? 'saldo' : 'pago'}.${mo !== mon ? ' Está en otra moneda: cargale el tipo de cambio.' : ''}`);
+  await log(casoId, 'IA', `Mandó un comprobante por el chat (${mo} ${Number(monto).toLocaleString('es-AR')}) y se cargó solo.${mo !== mon ? ' Está en otra moneda: cargale el tipo de cambio.' : ''}`);
   await q(`update avisos set hecho=true where caso_id=$1 and not hecho and texto ilike '%comprobante%'`, [casoId]);
-  if (completa && c.etapa === 'saldo') {
-    await q(`update casos set etapa='previaje', actualizado=now() where id=$1`, [casoId]);
-    await log(casoId, 'IA', 'Llegó el saldo (comprobante por el chat). Pasa a Pre-viaje.');
-    await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [casoId, 'Llegó el saldo por el chat: chequeá que se acreditó y mandale la documentación de viaje']);
-  } else await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [casoId, `Llegó un pago por el chat (${fmt(monto)}): chequeá que se acreditó`]);
+  const todo = await saldoCompleto(casoId, 'IA', pago.id);
+  await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [casoId, todo && c.etapa === 'saldo' ? 'Pagó todo (comprobante por el chat): chequeá que se acreditó y mandale la documentación de viaje' : `Llegó un pago por el chat (${mo} ${Number(monto).toLocaleString('es-AR')}): chequeá que se acreditó`]);
   return true;
 }
 
-module.exports = { comprobantePago, convertir, reabrir, perder, salirSolo, senaRecibida, comprobanteSena, pedirDocs, revisarDocs, chequearDocs };
+module.exports = { comprobantePago, cuentas, saldoCompleto, convertir, reabrir, perder, salirSolo, senaRecibida, comprobanteSena, pedirDocs, revisarDocs, chequearDocs };
