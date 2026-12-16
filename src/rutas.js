@@ -1219,6 +1219,7 @@ document.addEventListener('input',e=>{if(/_cd$/.test(e.target.name||''))e.target
     if (ids.length) {
       const pax = (await q('select distinct persona_id from caso_pasajeros where caso_id = any($1::int[])', [ids])).map(x => x.persona_id);
       for (const t of ['cotizaciones', 'mensajes', 'comprobantes', 'caso_pasajeros', 'documentos']) await q(`delete from ${t} where caso_id = any($1::int[])`, [ids]);
+      await q('delete from catalogo where ultimo_caso = any($1::int[]) and veces <= 1', [ids]);
       await q('delete from casos where id = any($1::int[])', [ids]);
       const pers = [...new Set([...cs.map(c => c.persona_id), ...pax])];
       await q(`delete from personas p where p.id = any($1::int[]) and not coalesce(p.personal,false) and not exists (select 1 from casos where persona_id=p.id) and not exists (select 1 from caso_pasajeros where persona_id=p.id) and not exists (select 1 from personas f where f.familia_de=p.id)`, [pers]);
