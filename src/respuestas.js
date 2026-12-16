@@ -165,15 +165,20 @@ async function chequearDocs(casoId, { desdeCRM = false } = {}) { // desdeCRM: lo
 }
 
 // el cliente mandó el comprobante por el chat estando en Falta la seña: se carga solo como seña y sigue el flujo
-async function comprobanteSena(casoId, { monto = null, moneda = null } = {}) {
+async function comprobanteSena(casoId, { monto = null, moneda = null, docId = null } = {}) {
   const c = await one('select * from casos where id=$1', [casoId]);
   if (!c || c.fase !== 'oportunidad' || !['le_intereso', 'falta_sena'].includes(c.etapa)) return false;
   if (await one(`select 1 from pagos where caso_id=$1 and que='Seña'`, [casoId])) return false;
   const k = await one(`select moneda from cotizaciones where caso_id=$1 and estado='aceptada' order by id desc limit 1`, [casoId]);
-  await q(`insert into pagos(caso_id,que,monto,medio,moneda,comprobante) values($1,'Seña',$2,'Transferencia',$3,true)`, [casoId, monto, ['USD', 'ARS'].includes(moneda) ? moneda : (k?.moneda || 'USD')]);
+  const pg = await one(`insert into pagos(caso_id,que,monto,medio,moneda,comprobante) values($1,'Seña',$2,'Transferencia',$3,true) returning id`, [casoId, monto, ['USD', 'ARS'].includes(moneda) ? moneda : (k?.moneda || 'USD')]);
+  if (docId) { const dd = await one('select mime, datos from documentos where id=$1', [docId]); if (dd?.datos) await q('insert into comprobantes(caso_id,pago_id,nombre,tipo,datos) values($1,$2,$3,$4,$5)', [casoId, pg.id, 'Comprobante del chat #' + docId, dd.mime || 'application/octet-stream', dd.datos]); }
   await q(`update casos set etapa='sena_pagada', borrador=null, borrador_tipo=null, actualizado=now() where id=$1`, [casoId]);
   await q(`update avisos set hecho=true where caso_id=$1 and not hecho and (texto ilike '%seña%' or texto ilike '%tarifa%' or texto ilike '%comprobante%')`, [casoId]);
   await log(casoId, 'IA', `Llegó la seña: mandó el comprobante por el chat${monto ? ` (${moneda || ''} ${monto})` : ''} y se cargó solo. Pasa a Seña pagada.`);
+  // ¿el monto coincide con la seña pedida? si no, se carga igual pero Sol lo revisa
+  { const kk = await one(`select * from cotizaciones where caso_id=$1 and estado='aceptada' order by id desc limit 1`, [casoId]), x = await cuentas(casoId);
+    const sena = x.total && kk ? Math.round(x.total * (kk.sena_pct ?? 50) / 100) : null, mo = ['USD', 'ARS'].includes(moneda) ? moneda : x.mon;
+    if (sena && monto && mo === x.mon && Math.abs(Number(monto) - sena) > sena * 0.05) await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [casoId, `El comprobante de la seña dice ${mo} ${Number(monto).toLocaleString('es-AR')} y la seña era ${mo} ${sena.toLocaleString('es-AR')}: revisalo`]); }
   await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [casoId, 'Llegó la seña (comprobante por el chat): chequear que se acreditó y empezar a reservar']);
   await senaRecibida(casoId, 'IA');
   return true;
@@ -194,6 +199,7 @@ async function saldoCompleto(casoId, quien, pagoId = null) {
   const x = await cuentas(casoId), fmt = v => `${x.mon} ${Math.round(v).toLocaleString('es-AR')}`;
   if (!x.total || x.falta >= 1) { if (pagoId) await log(casoId, quien, `Cuota del saldo cargada.${x.total ? ` Pagó ${fmt(x.pagado)} de ${fmt(x.total)}: falta ${fmt(x.falta)}.` : ''}`); return false; }
   if (pagoId) await q(`update pagos set que='Saldo' where id=$1`, [pagoId]);
+  await q(`update avisos set hecho=true where caso_id=$1 and not hecho and texto ilike '%saldo%' and texto not ilike 'Llegó%'`, [casoId]);
   if (x.c.fase === 'venta' && x.c.etapa === 'saldo') {
     await q(`update casos set etapa='previaje', actualizado=now() where id=$1`, [casoId]);
     await log(casoId, quien, `Pagó todo (${fmt(x.total)}). Pasa a Pre-viaje.`);

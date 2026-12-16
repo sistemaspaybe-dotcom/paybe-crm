@@ -216,7 +216,7 @@ ${hilo}
     // 1.3 · ya dio todo: se le avisa que se le arma la cotización (sale solo; si algún destino da rojo, no: eso lo ve Sol)
     const ahora = await one('select etapa, preguntas_en from casos where id=$1', [c.id]);
     const rojo = await one(`select 1 from destinos where caso_id=$1 and semaforo='rojo' and estado<>'descartado'`, [c.id]);
-    if (ahora?.etapa === 'para_cotizar' && ahora.preguntas_en && !rojo && (d.aporta !== false || confirmoAhora)
+    if (ahora?.etapa === 'para_cotizar' && (ahora.preguntas_en || confirmoAhora) && !rojo && (d.aporta !== false || confirmoAhora)
         && !await one(`select 1 from actividad where caso_id=$1 and texto like '1.3%'`, [c.id])) {
       const M = await reglas.mensajes();
       const ds = await q(`select nombre from destinos where caso_id=$1 and estado<>'descartado' order by id`, [c.id]);
@@ -314,6 +314,10 @@ ${hilo.slice(-6000)}
     const e = d.eleccion && typeof d.eleccion === 'object' ? d.eleccion : null;
     if (k.itin && e && (['tur', 'pre', 'bus'].includes(e.aereo) || ['3', '4', '5'].includes(String(e.estrellas)))) k = await elegirOpcion(k, { aereo: e.aereo, est: e.estrellas != null ? String(e.estrellas) : null });
     const op = k.itin ? require('./itin').nombreEleccion(k.itin, k.pax) : '';
+    // pidió una opción que la propuesta no tiene (ej. business y solo se cotizó turista): queda la más parecida y se le avisa a Sol
+    if (k.itin && e) { const el = require('./itin').totales(k.itin, k.pax || 1).el, CL = require('./itin').CLASES;
+      const no = [e.aereo && el.aereo !== e.aereo && `aéreo ${String(CL[e.aereo] || e.aereo).toLowerCase()}`, e.estrellas != null && String(el.est) !== String(e.estrellas) && `alojamiento ${e.estrellas}★`].filter(Boolean);
+      if (no.length) { await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [c.id, `Pidió ${no.join(' y ')}, pero la propuesta no lo tiene: se le confirmó ${op.toLowerCase()}. Revisá si hay que cotizarlo`]); await anotar(c.id, `Pidió ${no.join(' y ')}, que la propuesta no tiene: quedó ${op.toLowerCase()} y se le avisa a Sol.`); } }
     await anotar(c.id, `2.3 · Dice que sí: se le confirma con cuál viaje (${nombreK(k)}${op ? ' · ' + op : ''}).`);
     await decir(await textoRepaso(c, k, M, nombreK(k) + (op ? ` (${op.toLowerCase()})` : '')), 'prop_confirma_si', 'la confirmación del viaje', { prop_paso: 'confirma_si', prop_cot: k.id });
   };
@@ -525,7 +529,8 @@ async function ponerSemaforo(casoId, R) {
     const col = await q('select nombre, semaforo from destinos where caso_id=$1 and semaforo is not null order by id', [c.id]);
     const sem = 'Semáforo: ' + col.map(x => `${x.nombre} ${{ verde: '🟢', amarillo: '🟡', rojo: '🔴' }[x.semaforo]}`).join(', ') + '.';
     // si los datos vinieron por el chat, antes de cotizar se le manda un resumen para que confirme o sume algo
-    if (c.preguntas_en && !c.resumen_ok && !await one(`select 1 from destinos where caso_id=$1 and semaforo='rojo' and estado<>'descartado'`, [c.id])) {
+    // (también si mandó todo de una en el primer mensaje: los datos vinieron igual por el chat y se le contesta)
+    if ((c.preguntas_en || await one('select 1 from mensajes where caso_id=$1 and entrante limit 1', [c.id])) && !c.resumen_ok && !await one(`select 1 from destinos where caso_id=$1 and semaforo='rojo' and estado<>'descartado'`, [c.id])) {
       await q(`update casos set etapa='confirmando', borrador=null, borrador_tipo=null, actualizado=now() where id=$1`, [c.id]);
       await anotar(c.id, sem + ' Pasa a Confirmando: se le manda el resumen de lo que le vamos a cotizar.');
       await mandarResumen(c.id);

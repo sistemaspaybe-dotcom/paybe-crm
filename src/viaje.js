@@ -21,7 +21,8 @@ const AEROLINEAS = [
   [/emirates/i, 'Emirates', 48, 'emirates.com → Check-in online'], [/turkish/i, 'Turkish Airlines', 24, 'turkishairlines.com → Check-in'], [/lufthansa/i, 'Lufthansa', 24, 'lufthansa.com → Check-in'],
   [/klm/i, 'KLM', 30, 'klm.com → Check-in'], [/air france/i, 'Air France', 30, 'airfrance.com → Check-in'], [/british/i, 'British Airways', 24, 'ba.com → Check-in'],
   [/ethiopian/i, 'Ethiopian', 24, 'ethiopianairlines.com → Check-in'], [/singapore/i, 'Singapore Airlines', 48, 'singaporeair.com → Check-in'], [/air ?asia/i, 'AirAsia', 336, 'airasia.com → Check-in (abre 14 días antes)'],
-  [/thai/i, 'Thai Airways', 24, 'thaiairways.com → Check-in'], [/cathay/i, 'Cathay Pacific', 48, 'cathaypacific.com → Check-in'], [/aerom[eé]xico/i, 'Aeroméxico', 24, 'aeromexico.com → Check-in'], [/\bita\b/i, 'ITA Airways', 24, 'ita-airways.com → Check-in']];
+  [/thai/i, 'Thai Airways', 24, 'thaiairways.com → Check-in'], [/cathay/i, 'Cathay Pacific', 48, 'cathaypacific.com → Check-in'], [/aerom[eé]xico/i, 'Aeroméxico', 24, 'aeromexico.com → Check-in'], [/\bita\b/i, 'ITA Airways', 24, 'ita-airways.com → Check-in'],
+  [/vueling|\bVY\s?\d/i, 'Vueling', 24, 'vueling.com → Check-in (Fly Light abre 24 h antes; Fly y Fly Grande, desde la reserva)'], [/easy ?jet|\bU2\s?\d/i, 'easyJet', 720, 'easyjet.com → Check-in (abre 30 días antes)']];
 const aerolineaDe = t => { const a = AEROLINEAS.find(([re]) => re.test(String(t || ''))); return a ? { nombre: a[1], horas: a[2], web: a[3] } : null; };
 const anotar = (casoId, texto, quien = 'CRM') => q('insert into actividad(caso_id,quien,texto) values($1,$2,$3)', [casoId, quien, texto]);
 const base = () => require('./db').linkURL() || 'http://localhost:' + (process.env.PORT || 3000);
@@ -58,7 +59,8 @@ async function revisar() {
   }
   await q(`update casos set etapa_antes='viaja' where fase='venta' and etapa='checkin' and etapa_antes='previaje' and sale is not null and sale <= $1::date`, [hoyAR()]);
   for (const c of await q(`select id from casos where fase='venta' and etapa in ('viaja','checkin') and vuelve is not null and vuelve < $1::date`, [hoyAR()])) {
-    await q(`update casos set etapa='fin', etapa_antes=null, actualizado=now() where id=$1`, [c.id]); await anotar(c.id, 'Volvieron (por la fecha de vuelta). A los 3 días queda armada la encuesta.');
+    await q(`update casos set etapa='fin', etapa_antes=null, borrador=case when borrador_tipo in ('viajando') then null else borrador end, borrador_tipo=case when borrador_tipo in ('viajando') then null else borrador_tipo end, actualizado=now() where id=$1`, [c.id]); // el "¿cómo va?" que no salió ya no va
+    await q(`update avisos set hecho=true where caso_id=$1 and not hecho and texto ilike 'Están de viaje%'`, [c.id]); await anotar(c.id, 'Volvieron (por la fecha de vuelta). A los 3 días queda armada la encuesta.');
   }
   // 3 · durante el viaje: el día 3-4 (en viajes largos, más o menos al 30%) queda armado el "¿cómo viene todo?"
   const viajando = await q(`select c.id, c.sale, c.vuelve, c.destino, p.nombre from casos c join personas p on p.id=c.persona_id
@@ -276,7 +278,8 @@ function publica(app, { wrap }) {
     const n = Number(req.body.nps);
     if (c.nps == null && Number.isInteger(n) && n >= 0 && n <= 10) {
       const com = String(req.body.comentario || '').trim().slice(0, 2000) || null;
-      await q('update casos set nps=$1, nps_comentario=$2, nps_en=now() where id=$3', [n, com, c.id]);
+      await q(`update casos set nps=$1, nps_comentario=$2, nps_en=now(), borrador=case when borrador_tipo='encuesta' then null else borrador end, borrador_tipo=case when borrador_tipo='encuesta' then null else borrador_tipo end where id=$3`, [n, com, c.id]);
+      await q(`update avisos set hecho=true where caso_id=$1 and not hecho and texto ilike '%encuesta%'`, [c.id]);
       await anotar(c.id, `Contestó la encuesta: ${n}/10${com ? ` · “${com}”` : ''}.`, 'Cliente');
       if (n <= 6) await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [c.id, `La encuesta dio ${n}/10: llamarlo para ver qué pasó`]);
       c.nps = n;

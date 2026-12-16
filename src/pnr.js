@@ -24,7 +24,7 @@ function leer(texto, ref) {
   pasajeros.sort((a, b) => a.n - b.n);
   // 7  JA3826 S 08MAR 1 AEPREC HK6  0453 0955  08MAR  E  JA/X7LRUS
   const tramos = [];
-  for (const m of t.matchAll(/^\s*(\d{1,2})\s+([A-Z0-9]{2})\s?(\d{1,4})\s+([A-Z])\s+(\d{2}[A-Z]{3})\s+\d\s+([A-Z]{3})([A-Z]{3})\s+([A-Z]{2})(\d+)\s+(\d{4})\s+(\d{4})(?:\+1)?(?:\s+(\d{2}[A-Z]{3}))?[^\n]*?(?:\b([A-Z0-9]{2})\/([A-Z0-9]{5,7}))?\s*$/gm)) {
+  for (const m of t.matchAll(/^\s*(\d{1,2})\s+([A-Z0-9]{2})\s{0,3}(\d{1,4})\s+([A-Z])\s+(\d{2}[A-Z]{3})\s+\d\s+([A-Z]{3})([A-Z]{3})\s+([A-Z]{2})(\d+)\s+(\d{4})\s+(\d{4})(?:\+1)?(?:\s+(\d{2}[A-Z]{3}))?[^\n]*?(?:\b([A-Z0-9]{2})\/([A-Z0-9]{5,7}))?\s*$/gm)) {
     tramos.push({ seg: +m[1], aerolinea: m[2], vuelo: m[2] + m[3], clase: m[4], fecha: fecha(m[5], ref), desde: m[6], hasta: m[7], estado: m[8], plazas: +m[9], sale: hora(m[10]), llega: hora(m[11]), llega_fecha: m[12] ? fecha(m[12], ref) : null, localizador: m[14] || null });
   }
   // FA PAX 974-5033503686 /ETWJ/USD282.80/18NOV26/BUEG12559/55502193/S7/P1

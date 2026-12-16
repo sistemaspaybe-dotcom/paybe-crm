@@ -68,13 +68,15 @@ async function leer(docId, { persona: forzada = null, desdeCRM = false } = {}) {
     if (tipo === 'Visa') await q('update personas set visa_numero=coalesce($1,visa_numero), visa_emision=coalesce($2,visa_emision), visa_vence=coalesce($3,visa_vence) where id=$4', [t40(r.numero), fechaOk(r.emision), fechaOk(r.vencimiento), persona.id]);
     if (['Pasaporte', 'DNI'].includes(tipo)) {
       await q(`update personas set nacimiento=coalesce(nacimiento,$1), documento=coalesce(documento,$2) where id=$3`, [fechaOk(r.nacimiento), r.numero ? String(r.numero).slice(0, 40) : null, persona.id]);
-      if (persona.origen === 'Pasajero' && norm(persona.nombre) !== n) await q('update personas set nombre=$1 where id=$2', [nombre, persona.id]); // como figura en el documento
+      // como figura en el documento: el de un pasajero, siempre; el del titular (viene del perfil de WhatsApp o Instagram), si el documento lo completa
+      const completa = norm(persona.nombre).split(' ').filter(x => x.length > 2).every(w => n.split(' ').includes(w));
+      if ((persona.origen === 'Pasajero' || completa) && norm(persona.nombre) !== n) await q('update personas set nombre=$1 where id=$2', [nombre, persona.id]);
     }
   }
   await q('update documentos set tipo=$1, persona_id=$2, vence=$3, legible=$5 where id=$4', [tipo, persona?.id || null, fechaOk(r?.vencimiento), d.id, r?.legible === false ? false : true]);
   if (persona && d.caso_id && ['Pasaporte', 'DNI'].includes(tipo)) { if (desdeCRM) await require('./respuestas').chequearDocs(d.caso_id, { desdeCRM: true }); else require('./respuestas').revisarDocs(d.caso_id); } // ¿ya están los de todos?
   if (!d.caso_id) return r;
-  if (tipo === 'Comprobante' && !await require('./respuestas').comprobanteSena(d.caso_id, { monto: montoDe(r?.monto), moneda: r?.moneda }) && !await require('./respuestas').comprobantePago(d.caso_id, { monto: montoDe(r?.monto), moneda: r?.moneda, docId: d.id }))
+  if (tipo === 'Comprobante' && !await require('./respuestas').comprobanteSena(d.caso_id, { monto: montoDe(r?.monto), moneda: r?.moneda, docId: d.id }) && !await require('./respuestas').comprobantePago(d.caso_id, { monto: montoDe(r?.monto), moneda: r?.moneda, docId: d.id }))
     await q(`insert into avisos(caso_id,para,texto) values($1,current_date,$2)`, [d.caso_id, 'Llegó un comprobante de pago por el chat: revisalo y cargá el pago']);
   const datos = [r?.numero && 'n° ' + r.numero, r?.dni && tipo !== 'DNI' && 'DNI ' + r.dni, fechaOk(r?.nacimiento) && 'nació ' + r.nacimiento, fechaOk(r?.vencimiento) && 'vence ' + r.vencimiento, r?.pais_visa && 'visa de ' + r.pais_visa].filter(Boolean).join(', ');
   await anotar(d.caso_id, persona

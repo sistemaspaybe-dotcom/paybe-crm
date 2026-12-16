@@ -423,7 +423,7 @@ function rutas(app, { wrap, log, page }) {
     const norm = x => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().split(/[^A-Z]+/).filter(Boolean);
     const pax = await q('select p.id, p.nombre from caso_pasajeros cp join personas p on p.id=cp.persona_id where cp.caso_id=$1', [c.id]);
     const titular = await one('select id, nombre from personas where id=$1', [c.persona_id]);
-    const esta = (pp, lista) => lista.find(x => { const t = norm(x.nombre); return norm(pp.apellido).every(w => t.includes(w)) && norm(pp.nombre).slice(0, 1).every(w => t.includes(w)); });
+    const esta = (pp, lista) => lista.find(x => { const t = norm(x.nombre); return norm(pp.apellido).slice(0, 1).every(w => t.includes(w)) && norm(pp.nombre).slice(0, 1).every(w => t.includes(w)); }); // primer apellido y primer nombre (en WhatsApp suele faltar el segundo apellido)
     const tit = s => s.toLowerCase().replace(/(^|[ '-])\S/g, m => m.toUpperCase());
     const sumados = [];
     for (const pp of d.pasajeros) {
