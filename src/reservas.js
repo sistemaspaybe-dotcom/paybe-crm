@@ -316,7 +316,7 @@ function rutas(app, { wrap, log }) {
   app.post('/pnr/:id/borrar', wrap(async (req, res) => {
     const x = await one('delete from pnrs where id=$1 returning *', [req.params.id]); if (!x) return res.redirect('/');
     await q(`update reservas set estado='pendiente', codigo=null, f1=null, f2=null, hora=null, hora2=null, costo=null, pnr_id=null, reservada_en=null where pnr_id=$1`, [x.id]);
-    if (x.localizador) await q(`update vuelos set localizador=null, sale=null, numero=null, aviso_en=null where caso_id=$1 and localizador=$2 and hecho_en is null`, [x.caso_id, x.localizador]);
+    if (x.localizador) await q(`delete from vuelos where caso_id=$1 and localizador=$2 and hecho_en is null`, [x.caso_id, x.localizador]);
     await log(x.caso_id, req.session.quien, `Borró la reserva de Amadeus ${x.localizador || ''}.`);
     res.redirect(`/caso/${x.caso_id}?paso=vuelos#reservar`);
   }));
