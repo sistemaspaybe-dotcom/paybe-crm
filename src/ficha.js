@@ -182,6 +182,18 @@ function rutas(app, { wrap, log }) {
     if (req.body.pasar && c.fase === 'venta' && c.etapa === 'reservando') return res.redirect(307, `/caso/${c.id}/reservado`);
     res.redirect(`/caso/${c.id}?paso=ficha#reservar`);
   }));
+  // ok al itinerario: queda revisado y se arma la ficha en Canva (si está conectado)
+  app.post('/caso/:id/ficha/revisado', wrap(async (req, res) => {
+    const c = await one('select * from casos where id=$1', [req.params.id]); if (!c) return res.status(404).send('No existe');
+    await q('update casos set ficha=$2 where id=$1', [c.id, JSON.stringify({ ...(c.ficha || {}), revisado: { por: req.session.quien, cuando: new Date().toISOString() }, error: null })]);
+    await log(c.id, req.session.quien, 'Revisó el itinerario: está todo ok.');
+    const cv = require('./canva');
+    if (await cv.conectado()) {
+      try { await cv.importar(c.id); await log(c.id, req.session.quien, 'Se armó la ficha de viaje en Canva.'); }
+      catch (e) { const f = (await one('select ficha from casos where id=$1', [c.id])).ficha || {}; await q('update casos set ficha=$2 where id=$1', [c.id, JSON.stringify({ ...f, error: e.message })]); }
+    }
+    res.redirect(`/caso/${c.id}?paso=ficha#reservar`);
+  }));
   // se le manda al cliente (por el chat del CRM o "ya se la mandé" si fue por afuera)
   app.post('/caso/:id/ficha/enviar', wrap(async (req, res) => {
     const c = await one('select * from casos where id=$1', [req.params.id]); if (!c) return res.status(404).send('No existe');
