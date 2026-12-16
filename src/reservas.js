@@ -54,7 +54,7 @@ function itinerario(reservas, k, pnrs = []) {
     const ico = (PASOS.find(x => x.id === pasoDe(r)) || {}).ico || '•';
     if (t === 'Hotel') { add(f1, `🏨 Check-in ${nom}${cod}${pend}`, ok, '15:00'); add(f2, `🏨 Check-out ${nom}`, ok, '07:00'); if (f1 && f2) hoteles.push({ f1, f2, nom: esc(nt) }); }
     else if (t === 'Aéreo') { add(f1, `✈️ ${esIV(r) ? 'Vuelo de ida · ' : ''}${nom}${r.hora ? ' · ' + esc(r.hora) : ''}${cod}${pend}`, ok, r.hora); if (esIV(r)) add(f2, `✈️ Vuelo de vuelta · ${nom}${r.hora2 ? ' · ' + esc(r.hora2) : ''}${cod}`, ok, r.hora2); }
-    else if (t === 'Asistencia' && !f1 && sale) add(sale, `${ico} ${nom} <span class=mut>(cubre todo el viaje)</span>${cod}${pend}`, ok, '00:00');
+    else if (/^Asistencia/.test(t) && !f1 && sale) add(sale, `${ico} ${nom} <span class=mut>(cubre todo el viaje)</span>${cod}${pend}`, ok, '00:00');
     else if (f1) add(f1, `${ico} ${nom}${r.hora ? ' · ' + esc(r.hora) : ''}${cod}${pend}`, ok, r.hora);
     else add('sin', `${ico} ${nom}${cod}${pend}`, ok);
     if (sale && vuelve && (f1 && (f1 < sale || f1 > vuelve) || f2 && f2 > vuelve)) problemas.push(`${esc(nt)}: tiene fechas fuera del viaje (${lindo(sale)} al ${lindo(vuelve)}).`);
