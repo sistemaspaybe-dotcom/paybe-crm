@@ -48,21 +48,26 @@ function itinerario(reservas, k, pnrs = []) {
   for (const r of reservas.filter(r => r.estado !== 'no_aplica')) {
     const p = plan(r, k), ok = r.estado === 'confirmada', f1 = ok ? r.f1 || p.f1 : p.f1, f2 = ok ? r.f2 || p.f2 : p.f2, t = tipoDe(r);
     const nom = esc([...String(r.servicio || '').split(' · ').slice(1).filter(x => !/^d[ií]as? \d|^\d+ noches?$/.test(x)), ok && r.nombre ? r.nombre : r.proveedor].filter(Boolean).join(' · ') || r.servicio) + (ok && /^https?:/.test(r.link || '') ? ` <a href="${esc(r.link)}" target=_blank rel=noopener>↗</a>` : '');
+    const nt = [...String(r.servicio || '').split(' · ').slice(1).filter(x => !/^d[ií]as? \d|^\d+ noches?$/.test(x)), ok && r.nombre ? r.nombre : r.proveedor].filter(Boolean).join(' · ') || r.servicio;
     const cod = ok && r.codigo ? ` <span class="chip ve" style="font-size:11px">${esc(r.codigo)}</span>` : '';
     const pend = ok ? '' : ' <span class="chip op" style="font-size:11px">sin reservar</span>';
     const ico = (PASOS.find(x => x.id === pasoDe(r)) || {}).ico || '•';
-    if (t === 'Hotel') { add(f1, `🏨 Check-in ${nom}${cod}${pend}`, ok, '15:00'); add(f2, `🏨 Check-out ${nom}`, ok, '07:00'); if (f1 && f2) hoteles.push({ f1, f2, nom }); }
+    if (t === 'Hotel') { add(f1, `🏨 Check-in ${nom}${cod}${pend}`, ok, '15:00'); add(f2, `🏨 Check-out ${nom}`, ok, '07:00'); if (f1 && f2) hoteles.push({ f1, f2, nom: esc(nt) }); }
     else if (t === 'Aéreo') { add(f1, `✈️ ${esIV(r) ? 'Vuelo de ida · ' : ''}${nom}${r.hora ? ' · ' + esc(r.hora) : ''}${cod}${pend}`, ok, r.hora); if (esIV(r)) add(f2, `✈️ Vuelo de vuelta · ${nom}${r.hora2 ? ' · ' + esc(r.hora2) : ''}${cod}`, ok, r.hora2); }
     else if (t === 'Asistencia' && !f1 && sale) add(sale, `${ico} ${nom} <span class=mut>(cubre todo el viaje)</span>${cod}${pend}`, ok, '00:00');
     else if (f1) add(f1, `${ico} ${nom}${r.hora ? ' · ' + esc(r.hora) : ''}${cod}${pend}`, ok, r.hora);
     else add('sin', `${ico} ${nom}${cod}${pend}`, ok);
-    if (sale && vuelve && (f1 && (f1 < sale || f1 > vuelve) || f2 && f2 > vuelve)) problemas.push(`${nom}: tiene fechas fuera del viaje (${lindo(sale)} al ${lindo(vuelve)}).`);
+    if (sale && vuelve && (f1 && (f1 < sale || f1 > vuelve) || f2 && f2 > vuelve)) problemas.push(`${esc(nt)}: tiene fechas fuera del viaje (${lindo(sale)} al ${lindo(vuelve)}).`);
     // traslados desde el aeropuerto: tienen que ser el día que llega el vuelo, y después de que aterriza
     if (ok && /traslado/i.test(t) && /aeropuerto/i.test(r.servicio + ' ' + (r.nombre || '')) && f1 && llegadas.length) {
       const l = llegadas.find(l => l.sale <= f1 && f1 <= mas(l.f, 1)) || llegadas[0];
-      if (l && l.f !== f1) problemas.push(`El traslado "${nom}" es el ${lindo(f1)} pero el vuelo ${l.vuelo} llega el ${lindo(l.f)}${l.h ? ' a las ' + l.h : ''}.`);
-      else if (l && r.hora && l.h && r.hora < l.h) problemas.push(`El traslado "${nom}" es a las ${r.hora} y el vuelo ${l.vuelo} aterriza a las ${l.h}.`);
+      if (l && l.f !== f1) problemas.push(`El traslado "${esc(nt)}" es el ${lindo(f1)} pero el vuelo ${l.vuelo} llega el ${lindo(l.f)}${l.h ? ' a las ' + l.h : ''}.`);
+      else if (l && r.hora && l.h && r.hora < l.h) problemas.push(`El traslado "${esc(nt)}" es a las ${r.hora} y el vuelo ${l.vuelo} aterriza a las ${l.h}.`);
     }
+  }
+  for (const r of reservas.filter(r => r.estado === 'confirmada' && ['Excursión', 'Otro'].includes(tipoDe(r)) && r.f1 && r.hora)) {
+    const l = llegadas.find(l => l.f === r.f1 && l.h && r.hora < l.h);
+    if (l) problemas.push(`"${esc(r.nombre || String(r.servicio).split(' · ').slice(1).join(' · '))}" es el ${lindo(r.f1)} a las ${r.hora} y ese día el vuelo ${l.vuelo} aterriza a las ${l.h}.`);
   }
   // el primer hotel: si el check-in es antes de llegar, se paga una noche que no se usa
   const primero = [...hoteles].sort((a, b) => a.f1 < b.f1 ? -1 : 1)[0], ida = [...llegadas].sort((a, b) => a.f < b.f ? -1 : 1)[0];
