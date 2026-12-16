@@ -182,4 +182,4 @@ function rutas(app, { wrap, log }) {
   }));
 }
 
-module.exports = { datos, faltantes, html, token, publica, rutas, trayectos };
+module.exports = { datos, faltantes, html, token, publica, rutas, trayectos, ap, AR, dm, corto, largo, rango, noches, tit, url };
